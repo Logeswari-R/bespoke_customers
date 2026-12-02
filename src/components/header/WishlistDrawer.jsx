@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { X, Heart, ShoppingBag, Trash2, ArrowRight, Scissors } from 'lucide-react'
 import { formatImageUrl, isProductCustomizable } from '../../services/api'
 
@@ -12,6 +12,35 @@ export default function WishlistDrawer({
   cartItems = [],
   onOpenCart,
 }) {
+  const [isRendered, setIsRendered] = useState(isOpen)
+  const [isVisible, setIsVisible] = useState(false)
+
+  useEffect(() => {
+    let timeoutId = null
+    let rafId1 = null
+    let rafId2 = null
+
+    if (isOpen) {
+      setIsRendered(true)
+      rafId1 = requestAnimationFrame(() => {
+        rafId2 = requestAnimationFrame(() => {
+          setIsVisible(true)
+        })
+      })
+    } else {
+      setIsVisible(false)
+      timeoutId = setTimeout(() => {
+        setIsRendered(false)
+      }, 320)
+    }
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId)
+      if (rafId1) cancelAnimationFrame(rafId1)
+      if (rafId2) cancelAnimationFrame(rafId2)
+    }
+  }, [isOpen])
+
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden'
@@ -23,18 +52,30 @@ export default function WishlistDrawer({
     }
   }, [isOpen])
 
-  if (!isOpen) return null
+  if (!isRendered) return null
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true">
+    <div
+      className={`fixed inset-0 z-50 overflow-hidden ${
+        isVisible ? 'pointer-events-auto' : 'pointer-events-none'
+      }`}
+      role="dialog"
+      aria-modal="true"
+    >
       {/* Backdrop */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity duration-300"
+        className={`fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+          isVisible ? 'opacity-100' : 'opacity-0'
+        }`}
       />
 
-      <div className="fixed inset-y-0 right-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-md bg-white shadow-2xl flex flex-col z-10 animate-in slide-in-from-right duration-300">
+      <div className="fixed inset-y-0 right-0 max-w-full flex pl-10 pointer-events-none">
+        <div
+          className={`w-screen max-w-md bg-white shadow-2xl flex flex-col z-10 transform-gpu will-change-transform transition-transform duration-300 ease-out pointer-events-auto ${
+            isVisible ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
           {/* Header */}
           <div className="flex items-center justify-between px-6 py-5 border-b border-neutral-100 bg-white">
             <div className="flex items-center gap-2">
@@ -140,7 +181,7 @@ export default function WishlistDrawer({
                             </button>
                           </div>
                           <span className="text-[11px] text-neutral-500 font-medium block mt-0.5">
-                            {item.vendor || 'Bespoke Atelier'}
+                            {item.shop_name || item.vendor || item.vendor_name || ''}
                           </span>
                           <div className="flex items-baseline gap-2 mt-1">
                             <span className="text-sm font-extrabold text-theme-primary">

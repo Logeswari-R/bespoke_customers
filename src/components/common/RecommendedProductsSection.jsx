@@ -209,7 +209,12 @@ export default function RecommendedProductsSection({
 
             const price = parseFloat(item.offer_price || item.selling_price || item.price || 499)
             const originalPrice = parseFloat(item.actual_price || item.original_price || item.originalPrice || 0)
-            const discountPercent = parseInt(item.discount_percentage || item.discountPercentage || 0, 10)
+            const discountPercent =
+              originalPrice > price && price > 0
+                ? (parseInt(item.discount_percentage || item.discountPercentage || 0, 10) > 0
+                    ? parseInt(item.discount_percentage || item.discountPercentage, 10)
+                    : Math.round(((originalPrice - price) / originalPrice) * 100))
+                : 0
             const customizable = isProductCustomizable(item)
             const ratingScore = parseFloat(item.rating || 4.5).toFixed(1)
             const imageUrl = formatImageUrl(item.main_image || item.image || item.image_url)
@@ -350,11 +355,11 @@ export default function RecommendedProductsSection({
                   {/* Pricing Info */}
                   <div className="flex items-baseline gap-1.5 flex-wrap pt-1 border-t border-neutral-100">
                     <span className="text-base font-bold text-[#24212A] tabular-nums">
-                      ₹{price.toLocaleString('en-IN')}
+                      ₹{Math.round(price).toLocaleString('en-IN')}
                     </span>
                     {Number(originalPrice) > Number(price) ? (
                       <span className="text-xs text-neutral-400 line-through tabular-nums">
-                        ₹{originalPrice.toLocaleString('en-IN')}
+                        ₹{Math.round(originalPrice).toLocaleString('en-IN')}
                       </span>
                     ) : null}
                   </div>

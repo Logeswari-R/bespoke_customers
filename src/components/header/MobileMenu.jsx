@@ -8,6 +8,8 @@ import {
   ShoppingBag,
   Package,
   HelpCircle,
+  Sparkles,
+  Store,
 } from 'lucide-react'
 import { NAVIGATION_CATEGORIES } from '../../data/navigationData'
 import BrandLogo from './BrandLogo'
@@ -26,6 +28,8 @@ export default function MobileMenu({
   onOpenAuthModal,
   onOpenWishlist,
   onOpenAccount,
+  onOpenDesigners,
+  onOpenShops,
 }) {
   const [expandedCategory, setExpandedCategory] = useState(null)
   const [expandedSections, setExpandedSections] = useState({})
@@ -268,6 +272,48 @@ export default function MobileMenu({
               </div>
             )
           })}
+
+          {/* Featured Direct Links: Designers & Shop - In the End */}
+          <div className="pt-3 pb-2 space-y-2 border-t border-neutral-100">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 px-1">
+              Featured Ateliers
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleClose()
+                  if (onOpenDesigners) onOpenDesigners()
+                }}
+                className="flex items-center justify-between p-2.5 rounded-xl bg-pink-50/70 border border-pink-100 text-[#C00078] hover:bg-pink-100 transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-2 font-bold text-xs">
+                  <Sparkles className="w-3.5 h-3.5 text-[#C00078]" />
+                  <span>Designers</span>
+                </div>
+                <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md bg-[#C00078] text-white">
+                  Couture
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleClose()
+                  if (onOpenShops) onOpenShops()
+                }}
+                className="flex items-center justify-between p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-white hover:bg-neutral-800 transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-2 font-bold text-xs">
+                  <Store className="w-3.5 h-3.5 text-pink-300" />
+                  <span>Shop</span>
+                </div>
+                <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md bg-white/20 text-white">
+                  Boutiques
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Footer info & support */}

@@ -14,6 +14,13 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { isProductCustomizable, isProductActive } from '../../services/api'
+import {
+  getSavedPage,
+  saveCurrentPage,
+  clearSavedPage,
+  saveLastClickedProduct,
+  notifyContentReady,
+} from '../../utils/scrollRestoration'
 
 // Helper to normalize and infer product attributes for filters
 function getProductAttributes(product) {
@@ -131,7 +138,7 @@ function getProductAttributes(product) {
     else gender = 'unisex'
   }
 
-  const price = parseFloat(product.discount_price || product.actual_price || product.price || 0)
+  const price = parseFloat(product.discount_price ?? product.offer_price ?? product.price ?? product.actual_price ?? 0)
 
   return {
     fabrics,
@@ -203,6 +210,7 @@ export default function ExploreProductsSection({
 
   // Collapsible filter categories inside sidebar (initially all closed, opens only when clicked)
   const [openSections, setOpenSections] = useState({
+    tailoring: false,
     gender: false,
     price: false,
     fabric: false,
@@ -219,6 +227,7 @@ export default function ExploreProductsSection({
   }
 
   // Filter States
+  const [selectedTailoring, setSelectedTailoring] = useState('') // '' | 'customizable' | 'ready_made'
   const [selectedFabric, setSelectedFabric] = useState('')
   const [selectedSize, setSelectedSize] = useState('')
   const [selectedColor, setSelectedColor] = useState('')
@@ -228,11 +237,28 @@ export default function ExploreProductsSection({
   const [selectedGender, setSelectedGender] = useState('')
   const [selectedOccasion, setSelectedOccasion] = useState('')
 
+  // Counts for customizable and ready made products
+  const customizableCount = useMemo(() => {
+    return products.filter((p) => isProductActive(p) && isProductCustomizable(p)).length
+  }, [products])
+
+  const readyMadeCount = useMemo(() => {
+    return products.filter((p) => isProductActive(p) && !isProductCustomizable(p)).length
+  }, [products])
+
   // Filtered Products Calculation (strictly active products only)
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
       if (!isProductActive(product)) return false
       const attrs = getProductAttributes(product)
+
+      // 0. Tailoring / Customization Filter
+      if (selectedTailoring === 'customizable' && !isProductCustomizable(product)) {
+        return false
+      }
+      if (selectedTailoring === 'ready_made' && isProductCustomizable(product)) {
+        return false
+      }
 
       // 1. Fabric Filter
       if (
@@ -291,6 +317,7 @@ export default function ExploreProductsSection({
     })
   }, [
     products,
+    selectedTailoring,
     selectedFabric,
     selectedSize,
     selectedColor,
@@ -303,13 +330,48 @@ export default function ExploreProductsSection({
 
   // Pagination Configuration: Exactly 15 items per page
   const ITEMS_PER_PAGE = 15
-  const [currentPage, setCurrentPage] = useState(1)
+  const [currentPage, setCurrentPage] = useState(() => getSavedPage('home_explore', 1))
   const sectionRef = useRef(null)
+  const prevFiltersRef = useRef(null)
 
-  // Reset to page 1 whenever any filter changes
+  // Reset to page 1 ONLY when user actively changes a filter (never on mount, remount, or back navigation)
   useEffect(() => {
-    setCurrentPage(1)
+    const currentFilters = {
+      tailoring: selectedTailoring,
+      fabric: selectedFabric,
+      size: selectedSize,
+      color: selectedColor,
+      gender: selectedGender,
+      occasion: selectedOccasion,
+      priceRange: selectedPriceRange,
+      min: customPriceMin,
+      max: customPriceMax,
+    }
+
+    if (!prevFiltersRef.current) {
+      prevFiltersRef.current = currentFilters
+      return
+    }
+
+    const prev = prevFiltersRef.current
+    const changed =
+      prev.tailoring !== currentFilters.tailoring ||
+      prev.fabric !== currentFilters.fabric ||
+      prev.size !== currentFilters.size ||
+      prev.color !== currentFilters.color ||
+      prev.gender !== currentFilters.gender ||
+      prev.occasion !== currentFilters.occasion ||
+      prev.priceRange !== currentFilters.priceRange ||
+      prev.min !== currentFilters.min ||
+      prev.max !== currentFilters.max
+
+    if (changed) {
+      prevFiltersRef.current = currentFilters
+      setCurrentPage(1)
+      clearSavedPage('home_explore')
+    }
   }, [
+    selectedTailoring,
     selectedFabric,
     selectedSize,
     selectedColor,
@@ -319,6 +381,18 @@ export default function ExploreProductsSection({
     customPriceMin,
     customPriceMax,
   ])
+
+  useEffect(() => {
+    if (products && products.length > 0) {
+      notifyContentReady('/')
+    }
+  }, [products])
+
+  const handlePageChange = (newPage) => {
+    setCurrentPage(newPage)
+    saveCurrentPage('home_explore', newPage)
+    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   // Pagination calculations
   const totalItems = filteredProducts.length
@@ -332,6 +406,7 @@ export default function ExploreProductsSection({
 
   // Count active filters
   const activeFilterCount = [
+    selectedTailoring,
     selectedFabric,
     selectedSize,
     selectedColor,
@@ -342,6 +417,7 @@ export default function ExploreProductsSection({
 
   // Clear all filters
   const handleResetFilters = () => {
+    setSelectedTailoring('')
     setSelectedFabric('')
     setSelectedSize('')
     setSelectedColor('')
@@ -359,7 +435,7 @@ export default function ExploreProductsSection({
     <section ref={sectionRef} className="py-10 bg-neutral-50/70 border-b border-neutral-200/80">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Section Header: Explore Creations on Left, Filters Toggle on Opposite Side (Right) */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
           <div className="flex items-center gap-2.5">
             <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-neutral-900">
               Explore More <span className="text-theme-gradient">Creations</span>
@@ -397,6 +473,84 @@ export default function ExploreProductsSection({
           </div>
         </div>
 
+        {/* Quick Filter Pill Buttons: All Styles | Customizable | Ready Made */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 mb-5">
+          <button
+            type="button"
+            onClick={() => setSelectedTailoring('')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+              !selectedTailoring
+                ? 'bg-[#C00078] text-white shadow-sm'
+                : 'bg-white border border-neutral-200 text-neutral-700 hover:border-pink-300 hover:text-[#C00078]'
+            }`}
+          >
+            <span>All Styles</span>
+            <span
+              className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                !selectedTailoring ? 'bg-white/20 text-white' : 'bg-neutral-100 text-neutral-500'
+              }`}
+            >
+              {products.filter(isProductActive).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSelectedTailoring(selectedTailoring === 'customizable' ? '' : 'customizable')
+            }
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+              selectedTailoring === 'customizable'
+                ? 'bg-[#C00078] text-white shadow-sm'
+                : 'bg-white border border-neutral-200 text-neutral-700 hover:border-pink-300 hover:text-[#C00078]'
+            }`}
+          >
+            <Scissors
+              className={`w-3.5 h-3.5 ${
+                selectedTailoring === 'customizable' ? 'text-white' : 'text-[#C00078]'
+              }`}
+            />
+            <span>Customizable</span>
+            <span
+              className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                selectedTailoring === 'customizable'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-pink-50 text-[#C00078]'
+              }`}
+            >
+              {customizableCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSelectedTailoring(selectedTailoring === 'ready_made' ? '' : 'ready_made')
+            }
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-2xs ${
+              selectedTailoring === 'ready_made'
+                ? 'bg-[#C00078] text-white shadow-sm'
+                : 'bg-white border border-neutral-200 text-neutral-700 hover:border-pink-300 hover:text-[#C00078]'
+            }`}
+          >
+            <ShoppingBag
+              className={`w-3.5 h-3.5 ${
+                selectedTailoring === 'ready_made' ? 'text-white' : 'text-neutral-500'
+              }`}
+            />
+            <span>Ready Made</span>
+            <span
+              className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                selectedTailoring === 'ready_made'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-neutral-100 text-neutral-600'
+              }`}
+            >
+              {readyMadeCount}
+            </span>
+          </button>
+        </div>
+
         {/* Main Content Area: 15% Sidebar + 85% Product List (or 100% full width when sidebar is closed) */}
         <div className="flex flex-col lg:flex-row gap-5 sm:gap-6 items-start">
           {/* 15% Filter Sidebar (Appears on click, categories are collapsed until user clicks) */}
@@ -431,6 +585,98 @@ export default function ExploreProductsSection({
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+              </div>
+
+              {/* 0. TAILORING / TYPE FILTER (Collapsible) */}
+              <div className="border-b border-neutral-100/80 pb-2.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSection('tailoring')}
+                  className="w-full flex items-center justify-between py-1 text-left transition-colors group cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`text-[11.5px] font-bold uppercase tracking-wider transition-colors ${
+                        selectedTailoring || openSections.tailoring
+                          ? 'text-[#C00078]'
+                          : 'text-neutral-800 group-hover:text-black'
+                      }`}
+                    >
+                      Tailoring / Type
+                    </span>
+                    {selectedTailoring && (
+                      <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full bg-[#FFF1F8] text-[#C00078] border border-[#F8D4E8]">
+                        {selectedTailoring === 'customizable' ? 'Customizable' : 'Ready Made'}
+                      </span>
+                    )}
+                  </div>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-neutral-400 transition-transform duration-200 ${
+                      openSections.tailoring
+                        ? 'rotate-180 text-[#C00078]'
+                        : 'group-hover:text-neutral-600'
+                    }`}
+                  />
+                </button>
+
+                {openSections.tailoring && (
+                  <div className="pt-2 pb-1 space-y-1 animate-in fade-in duration-150">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTailoring('')}
+                      className={`w-full text-left px-2 py-1 rounded-lg text-xs transition-colors flex items-center justify-between cursor-pointer ${
+                        !selectedTailoring
+                          ? 'bg-[#FFF1F8] text-[#C00078] font-bold'
+                          : 'text-neutral-600 hover:bg-neutral-50'
+                      }`}
+                    >
+                      <span>All Styles</span>
+                      {!selectedTailoring && <Check className="w-3 h-3 text-[#C00078]" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedTailoring(
+                          selectedTailoring === 'customizable' ? '' : 'customizable'
+                        )
+                      }
+                      className={`w-full text-left px-2 py-1 rounded-lg text-xs transition-colors flex items-center justify-between cursor-pointer ${
+                        selectedTailoring === 'customizable'
+                          ? 'bg-[#FFF1F8] text-[#C00078] font-bold'
+                          : 'text-neutral-600 hover:bg-neutral-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <Scissors className="w-3.5 h-3.5 text-[#C00078]" />
+                        <span>Customizable (Bespoke)</span>
+                      </div>
+                      <span className="text-[10px] text-neutral-400 shrink-0">
+                        ({customizableCount})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedTailoring(
+                          selectedTailoring === 'ready_made' ? '' : 'ready_made'
+                        )
+                      }
+                      className={`w-full text-left px-2 py-1 rounded-lg text-xs transition-colors flex items-center justify-between cursor-pointer ${
+                        selectedTailoring === 'ready_made'
+                          ? 'bg-[#FFF1F8] text-[#C00078] font-bold'
+                          : 'text-neutral-600 hover:bg-neutral-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <ShoppingBag className="w-3.5 h-3.5 text-neutral-500" />
+                        <span>Ready Made (Standard)</span>
+                      </div>
+                      <span className="text-[10px] text-neutral-400 shrink-0">
+                        ({readyMadeCount})
+                      </span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* 1. GENDER FILTER (Collapsible) */}
@@ -893,6 +1139,15 @@ export default function ExploreProductsSection({
                 <span className="text-[11px] text-neutral-400 font-bold uppercase tracking-wider mr-1">
                   Active:
                 </span>
+                {selectedTailoring && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-pink-50 border border-pink-200 text-[#C00078] text-[11px] font-semibold">
+                    Type: {selectedTailoring === 'customizable' ? 'Customizable' : 'Ready Made'}
+                    <X
+                      className="w-3 h-3 hover:text-black cursor-pointer"
+                      onClick={() => setSelectedTailoring('')}
+                    />
+                  </span>
+                )}
                 {selectedFabric && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-pink-50 border border-pink-200 text-[#C00078] text-[11px] font-semibold">
                     Fabric: {selectedFabric}
@@ -997,8 +1252,8 @@ export default function ExploreProductsSection({
                 >
                 {paginatedProducts.map((product) => {
                   const isWishlisted = wishlistIds.map(Number).includes(Number(product.id))
-                  const price = product.discount_price || product.actual_price || product.price
-                  const originalPrice = product.actual_price || product.original_price
+                  const price = product.discount_price ?? product.offer_price ?? product.price ?? product.actual_price
+                  const originalPrice = product.original_price ?? product.actual_price ?? price
                   const prodId = Number(product.product_id || product.id)
                   const targetMatId = product.material_id || product.variant_id || product.selectedMaterialId || null
                   const isInCart = cartItems.some((i) => {
@@ -1027,7 +1282,12 @@ export default function ExploreProductsSection({
                   return (
                     <div
                       key={product.unique_id || `${product.id}-${product.variant_id || product.selectedMaterialId || 0}`}
-                      onClick={() => onSelectProduct && onSelectProduct(product)}
+                      id={`product-${product.id}`}
+                      data-product-id={product.id}
+                      onClick={() => {
+                        saveLastClickedProduct(product.id)
+                        if (onSelectProduct) onSelectProduct(product)
+                      }}
                       className="group card-luxury overflow-hidden flex flex-col cursor-pointer"
                     >
                       {/* Product Image */}
@@ -1157,9 +1417,9 @@ export default function ExploreProductsSection({
                           <div className="flex items-center justify-between gap-1.5 mt-1">
                             <p
                               className="text-[12px] font-normal text-[#77717C] text-left truncate"
-                              title={product.shop_name || product.vendor?.shop_name || product.vendor_name || 'Bespoke Studio'}
+                              title={product.shop_name || product.vendor?.shop_name || product.vendor_name || product.seller_name || product.brand || (product.vendor_id ? `Shop #${product.vendor_id}` : '')}
                             >
-                              {product.shop_name || product.vendor?.shop_name || product.vendor_name || 'Bespoke Studio'}
+                              {product.shop_name || product.vendor?.shop_name || product.vendor_name || product.seller_name || product.brand || (product.vendor_id ? `Shop #${product.vendor_id}` : '')}
                             </p>
                             {product.variant_name && (
                               <span className="text-[10px] font-medium text-[#77717C] bg-neutral-100 px-2 py-0.5 rounded-full border border-neutral-200/60 truncate max-w-[110px] shrink-0" title={`Variant: ${product.variant_name}`}>
@@ -1173,11 +1433,11 @@ export default function ExploreProductsSection({
                         <div className="border-t border-[#F0E5EC] mt-3 pt-3 flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex items-center flex-wrap gap-2">
                             <span className="text-[17px] font-bold text-[#C00078] tabular-nums leading-none">
-                              ₹{price}
+                              ₹{Math.round(Number(price)).toLocaleString('en-IN')}
                             </span>
                             {Number(originalPrice) > Number(price) ? (
                               <span className="text-[12.5px] font-normal text-[#999999] line-through tabular-nums leading-none">
-                                ₹{originalPrice}
+                                ₹{Math.round(Number(originalPrice)).toLocaleString('en-IN')}
                               </span>
                             ) : null}
                             {discountPercent > 0 && (
@@ -1257,10 +1517,7 @@ export default function ExploreProductsSection({
                     <button
                       type="button"
                       disabled={safePage <= 1}
-                      onClick={() => {
-                        setCurrentPage((prev) => Math.max(1, prev - 1))
-                        sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                      }}
+                      onClick={() => handlePageChange(Math.max(1, safePage - 1))}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                         safePage <= 1
                           ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'
@@ -1279,10 +1536,7 @@ export default function ExploreProductsSection({
                         <button
                           key={pageNum}
                           type="button"
-                          onClick={() => {
-                            setCurrentPage(pageNum)
-                            sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                          }}
+                          onClick={() => handlePageChange(pageNum)}
                           className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                             isCurrent
                               ? 'bg-[#C00078] text-white shadow-xs'
@@ -1300,10 +1554,7 @@ export default function ExploreProductsSection({
                     <button
                       type="button"
                       disabled={safePage >= totalPages}
-                      onClick={() => {
-                        setCurrentPage((prev) => Math.min(totalPages, prev + 1))
-                        sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                      }}
+                      onClick={() => handlePageChange(Math.min(totalPages, safePage + 1))}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                         safePage >= totalPages
                           ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'

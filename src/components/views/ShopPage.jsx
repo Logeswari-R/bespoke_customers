@@ -1,7 +1,39 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { ArrowLeft, Heart, ShoppingBag, Store, Zap, Check, Scissors, ChevronLeft, ChevronRight } from 'lucide-react'
-import { getProducts, getSpotlights, isProductCustomizable, formatImageUrl } from '../../services/api'
-import { notifyContentReady } from '../../utils/scrollRestoration'
+import {
+  ArrowLeft,
+  Heart,
+  ShoppingBag,
+  Store,
+  Zap,
+  Check,
+  Scissors,
+  ChevronLeft,
+  ChevronRight,
+  MapPin,
+  Sparkles,
+  Star,
+  X,
+  Image as ImageIcon,
+  ShieldCheck,
+  Info,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react'
+import {
+  getProducts,
+  getSpotlights,
+  getShopDetails,
+  getVendorPortfolio,
+  isProductCustomizable,
+  formatImageUrl,
+} from '../../services/api'
+import {
+  notifyContentReady,
+  getSavedPage,
+  saveCurrentPage,
+  clearSavedPage,
+  saveLastClickedProduct,
+} from '../../utils/scrollRestoration'
 
 export default function ShopPage({
   shop,
@@ -17,15 +49,39 @@ export default function ShopPage({
   const [shopData, setShopData] = useState(shop)
   const [products, setProducts] = useState([])
   const [isLoading, setIsLoading] = useState(true)
+  const [selectedPortfolioItem, setSelectedPortfolioItem] = useState(null)
+  const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false)
 
   // Pagination Configuration: Exactly 15 items per page
   const ITEMS_PER_PAGE = 15
-  const [currentPage, setCurrentPage] = useState(1)
+  const shopKey = `shop_${shop?.id || 'all'}`
+  const [currentPage, setCurrentPage] = useState(() => getSavedPage(shopKey, 1))
   const topRef = useRef(null)
+  const prevShopIdRef = useRef(null)
 
   useEffect(() => {
-    setCurrentPage(1)
-  }, [shop?.id])
+    if (prevShopIdRef.current === null) {
+      prevShopIdRef.current = shop?.id
+      return
+    }
+    if (shop?.id && prevShopIdRef.current !== shop?.id) {
+      prevShopIdRef.current = shop?.id
+      setCurrentPage(1)
+      clearSavedPage(shopKey)
+    }
+  }, [shop?.id, shopKey])
+
+  useEffect(() => {
+    if (products && products.length > 0) {
+      notifyContentReady()
+    }
+  }, [products])
+
+  const handlePageChange = (newPage) => {
+    setCurrentPage(newPage)
+    saveCurrentPage(shopKey, newPage)
+    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const totalItems = products.length
   const totalPages = Math.max(1, Math.ceil(totalItems / ITEMS_PER_PAGE))
@@ -72,12 +128,29 @@ export default function ShopPage({
 
           let found = null
 
-          // Priority 1: Match by Spotlight ID (16 for Zivara, 17 for DreamWeave, 18 for Lunara, etc.)
+          // Priority 1: Match by exact Vendor ID in registered shops
           if (targetNum !== null) {
+            const vendorMatch = allShops.find((v) => Number(v.id) === targetNum || Number(v.shop_id) === targetNum)
+            if (vendorMatch) {
+              found = {
+                id: vendorMatch.id,
+                shop_id: vendorMatch.id,
+                title: vendorMatch.shop_name || vendorMatch.name || vendorMatch.title,
+                shop_name: vendorMatch.shop_name || vendorMatch.name || vendorMatch.title,
+                seller_name: vendorMatch.seller_name || null,
+                brand_logo: formatImageUrl(vendorMatch.img_path),
+                background_image: formatImageUrl(vendorMatch.img_path),
+                price: vendorMatch.price || '499',
+              }
+            }
+          }
+
+          // Priority 2: Match by Spotlight ID (16 for Zivara, 17 for DreamWeave, 18 for Lunara, etc.)
+          if (!found && targetNum !== null) {
             found = spots.find((s) => Number(s.id) === targetNum)
           }
 
-          // Priority 2: Match by Title / Slug against Spotlights (e.g. "dreamwave", "dreamweave", "zivara", "lunara")
+          // Priority 3: Match by Title / Slug against Spotlights (e.g. "dreamwave", "dreamweave", "zivara", "lunara")
           if (!found && targetSlug) {
             found = spots.find((s) => {
               const titleClean = String(s.title || '').toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -94,15 +167,9 @@ export default function ShopPage({
             })
           }
 
-          // Priority 3: Match by vendor shop_id in Spotlights
-          if (!found && targetNum !== null) {
-            found = spots.find((s) => Number(s.shop_id) === targetNum)
-          }
-
-          // Priority 4: Search all vendors from /api/shoplist/view
+          // Priority 4: Search all vendors by name / slug from /api/shoplist/view
           if (!found) {
             const vendorMatch = allShops.find((v) => {
-              if (targetNum !== null && Number(v.id) === targetNum) return true
               const vShopClean = String(v.shop_name || '').toLowerCase().replace(/[^a-z0-9]/g, '')
               const vSellerClean = String(v.seller_name || '').toLowerCase().replace(/[^a-z0-9]/g, '')
               return (
@@ -118,6 +185,7 @@ export default function ShopPage({
                 shop_id: vendorMatch.id,
                 title: vendorMatch.shop_name,
                 shop_name: vendorMatch.shop_name,
+                seller_name: vendorMatch.seller_name || null,
                 brand_logo: formatImageUrl(vendorMatch.img_path),
                 background_image: formatImageUrl(vendorMatch.img_path),
                 price: vendorMatch.price || '499',
@@ -147,9 +215,76 @@ export default function ShopPage({
           console.warn('Failed resolving spotlight metadata:', e)
         }
 
+        // 2. Fetch authoritative shop record with description & portfolio images from backend
+        let authoritativeShopName = resolvedShop?.shop_name || resolvedShop?.title || 'Boutique'
+        try {
+          const shopDetails = await getShopDetails(vendorId)
+          if (shopDetails && !ignore) {
+            authoritativeShopName =
+              shopDetails.shop_name ||
+              resolvedShop.shop_name ||
+              shopDetails.seller_name ||
+              resolvedShop.title ||
+              'Boutique'
+            resolvedShop = {
+              ...resolvedShop,
+              ...shopDetails,
+              shop_name: authoritativeShopName,
+              title: authoritativeShopName,
+              description: shopDetails.description || resolvedShop.description,
+              portfolio:
+                shopDetails.portfolio && shopDetails.portfolio.length > 0
+                  ? shopDetails.portfolio
+                  : resolvedShop.portfolio || [],
+              seller_name: shopDetails.seller_name || resolvedShop.seller_name,
+              business_address: shopDetails.business_address || resolvedShop.business_address,
+              address: shopDetails.address || resolvedShop.address,
+              state: shopDetails.state || resolvedShop.state,
+              rating: shopDetails.rating || resolvedShop.rating,
+              is_customization: shopDetails.is_customization || resolvedShop.is_customization,
+            }
+            setShopData(resolvedShop)
+          }
+        } catch (detailErr) {
+          console.warn('Failed resolving shop details:', detailErr)
+        }
+
+        // Secondary fallback to vendor portfolio if portfolio is still empty
+        if ((!resolvedShop.portfolio || resolvedShop.portfolio.length === 0) && !ignore) {
+          try {
+            const portData = await getVendorPortfolio(vendorId)
+            if (portData && !ignore) {
+              resolvedShop = {
+                ...resolvedShop,
+                description: resolvedShop.description || portData.description,
+                portfolio: portData.portfolio_images || [],
+              }
+              setShopData(resolvedShop)
+            }
+          } catch (portErr) {
+            console.warn('Vendor portfolio fallback failed:', portErr)
+          }
+        }
+
         const prods = await getProducts({ vendor_id: vendorId })
         if (!ignore) {
-          setProducts(prods || [])
+          const dynamicShopName =
+            resolvedShop.shop_name ||
+            authoritativeShopName ||
+            resolvedShop.seller_name ||
+            'Boutique'
+          const enriched = (prods || []).map((p) => ({
+            ...p,
+            shop_name: dynamicShopName,
+            vendor_name: dynamicShopName,
+            brand: dynamicShopName,
+            vendor: {
+              ...(p.vendor || {}),
+              shop_name: dynamicShopName,
+              seller_name: resolvedShop.seller_name || p.vendor?.seller_name,
+            },
+          }))
+          setProducts(enriched)
         }
       } catch (err) {
         console.error('Error fetching shop products:', err)
@@ -168,7 +303,36 @@ export default function ShopPage({
 
   if (!shop && !shopData) return null
 
-  const shopDisplayName = shopData?.title || shopData?.shop_name || `Atelier #${shopData?.shop_id || shopData?.id || ''}`
+  const shopDisplayName =
+    shopData?.shop_name ||
+    shopData?.seller_name ||
+    shopData?.title ||
+    `Atelier #${shopData?.shop_id || shopData?.id || ''}`
+
+  useEffect(() => {
+    if (shopDisplayName && products.length > 0) {
+      setProducts((prev) =>
+        prev.map((p) => {
+          if (p.shop_name === shopDisplayName && p.vendor_name === shopDisplayName) return p
+          return {
+            ...p,
+            shop_name: shopDisplayName,
+            vendor_name: shopDisplayName,
+            brand: shopDisplayName,
+            vendor: {
+              ...(p.vendor || {}),
+              shop_name: shopDisplayName,
+            },
+          }
+        })
+      )
+    }
+  }, [shopDisplayName])
+  const campaignTitle =
+    shopData?.title &&
+    shopData.title.toLowerCase().trim() !== shopDisplayName.toLowerCase().trim()
+      ? shopData.title
+      : null
   const shopDisplayImage =
     shopData?.background_image ||
     shopData?.image ||
@@ -242,6 +406,153 @@ export default function ShopPage({
         </div>
       </div>
 
+      {/* About the Atelier & Portfolio Lookbook Section */}
+      {((shopData?.description && shopData.description.trim()) || (shopData?.portfolio && shopData.portfolio.length > 0)) && (
+        <div className="border-b border-neutral-200/80 bg-white">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+              
+              {/* Left Column: About & Atelier Story */}
+              <div className={`${shopData?.portfolio && shopData.portfolio.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-3 sm:space-y-4`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-pink-50 text-theme-primary border border-pink-100">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Atelier Story
+                  </span>
+                  {shopData?.is_customization === '1' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
+                      <Scissors className="w-3 h-3 text-emerald-600" />
+                      Custom Tailoring Available
+                    </span>
+                  )}
+                  {shopData?.rating && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                      <Star className="w-3 h-3 fill-amber-400 stroke-amber-400" />
+                      <span>{shopData.rating} Rating</span>
+                    </span>
+                  )}
+                  {(shopData?.business_address || shopData?.state || shopData?.address) && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-neutral-100 text-neutral-700">
+                      <MapPin className="w-3 h-3 text-neutral-500" />
+                      <span>{shopData.business_address || shopData.state || shopData.address}</span>
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 tracking-tight">
+                    About {shopDisplayName}
+                  </h2>
+                  {shopData?.seller_name &&
+                    shopData.seller_name.toLowerCase().trim() !==
+                      shopDisplayName.toLowerCase().trim() && (
+                      <p className="text-xs font-semibold text-neutral-500 mt-0.5">
+                        Couturier / Designer: <span className="text-neutral-800">{shopData.seller_name}</span>
+                      </p>
+                    )}
+                </div>
+
+                {shopData?.description && (
+                  <div className="relative">
+                    <div
+                      className={`text-sm text-neutral-600 leading-relaxed space-y-3 font-normal transition-all duration-300 ${
+                        !isDescriptionExpanded && shopData.description.length > 320
+                          ? 'max-h-24 overflow-hidden relative'
+                          : ''
+                      }`}
+                    >
+                      {shopData.description.split(/\n\s*\n/).map((para, pIdx) => (
+                        <p key={pIdx} className="leading-relaxed">
+                          {para.trim()}
+                        </p>
+                      ))}
+                    </div>
+
+                    {!isDescriptionExpanded && shopData.description.length > 320 && (
+                      <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-white to-transparent pointer-events-none" />
+                    )}
+
+                    {shopData.description.length > 320 && (
+                      <button
+                        type="button"
+                        onClick={() => setIsDescriptionExpanded(!isDescriptionExpanded)}
+                        className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-theme-primary hover:text-theme-secondary transition-colors cursor-pointer"
+                      >
+                        {isDescriptionExpanded ? (
+                          <>
+                            <span>Read less</span>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Read full story</span>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Right Column: Compact Small Lookbook & Portfolio Gallery */}
+              {shopData?.portfolio && shopData.portfolio.length > 0 && (
+                <div className="lg:col-span-5 bg-neutral-50/80 rounded-2xl p-3 sm:p-4 border border-neutral-200/70">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-theme-primary" />
+                      <h3 className="text-xs font-bold text-neutral-800 uppercase tracking-wider">
+                        Atelier Lookbook
+                      </h3>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-neutral-200 text-neutral-600">
+                      {shopData.portfolio.length} Creations
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-neutral-500 mb-2.5">
+                    Click any creation to preview full lookbook details.
+                  </p>
+
+                  {/* Compact small-size thumbnails */}
+                  <div className="grid grid-cols-4 gap-2">
+                    {shopData.portfolio.slice(0, 8).map((item, idx) => {
+                      const imgUrl = formatImageUrl(item.image_url || item.image)
+                      return (
+                        <div
+                          key={item.id || idx}
+                          onClick={() => setSelectedPortfolioItem(item)}
+                          className="group relative aspect-square rounded-lg overflow-hidden cursor-pointer bg-neutral-200 shadow-2xs hover:shadow-md transition-all border border-neutral-200/80 hover:border-theme-primary"
+                          title={item.title || `${shopDisplayName} Creation #${idx + 1}`}
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={item.title || `${shopDisplayName} Lookbook #${idx + 1}`}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                            <span className="text-[9px] text-white font-bold px-1 text-center line-clamp-1 drop-shadow-xs">
+                              View
+                            </span>
+                          </div>
+                          {idx === 7 && shopData.portfolio.length > 8 && (
+                            <div className="absolute inset-0 bg-black/65 backdrop-blur-2xs flex items-center justify-center text-white font-bold text-[10px]">
+                              +{shopData.portfolio.length - 7}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Products in Boutique */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
         <h2 className="text-lg sm:text-xl font-bold text-neutral-900 mb-6">
@@ -254,19 +565,38 @@ export default function ShopPage({
               <div key={i} className="aspect-[3/4] bg-neutral-200 animate-pulse rounded-2xl" />
             ))}
           </div>
+        ) : paginatedProducts.length === 0 ? (
+          <div className="text-center py-16 px-4 bg-white rounded-2xl border border-neutral-200/80 shadow-xs max-w-lg mx-auto">
+            <Store className="w-12 h-12 text-[#C00078] mx-auto mb-3 opacity-60" />
+            <h3 className="text-base font-bold text-neutral-800">No Silhouettes Currently Listed</h3>
+            <p className="text-sm text-neutral-500 mt-1">
+              {shopDisplayName} is currently preparing new bespoke collections. Please check back soon!
+            </p>
+          </div>
         ) : (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-5 gap-3 sm:gap-4">
             {paginatedProducts.map((p) => {
               const isWishlisted = wishlistIds.map(Number).includes(Number(p.id))
-              const price = p.discount_price || p.actual_price || 499
+              const price = p.discount_price ?? p.offer_price ?? p.price ?? p.actual_price ?? 499
+              const originalPrice = p.original_price ?? p.actual_price ?? price
 
               const isCustomizable = isProductCustomizable(p)
 
               return (
                 <div
                   key={p.id}
-                  onClick={() => onSelectProduct(p)}
+                  id={`product-${p.id}`}
+                  data-product-id={p.id}
+                  onClick={() => {
+                    saveLastClickedProduct(p.id)
+                    onSelectProduct({
+                      ...p,
+                      shop_name: shopDisplayName,
+                      vendor_name: shopDisplayName,
+                      brand: shopDisplayName,
+                    })
+                  }}
                   className="group card-luxury overflow-hidden flex flex-col cursor-pointer"
                 >
                   <div className="relative aspect-[3/4] bg-neutral-100 overflow-hidden">
@@ -334,9 +664,9 @@ export default function ShopPage({
                       {/* Row 2: Vendor / shop name */}
                       <p
                         className="text-[13.5px] font-normal text-[#77717C] text-left truncate mt-1"
-                        title={shop.title || shop.shop_name || 'Bespoke Atelier'}
+                        title={shopDisplayName || p.shop_name || p.vendor?.shop_name || p.vendor_name || p.seller_name}
                       >
-                        {shop.title || shop.shop_name || 'Bespoke Atelier'}
+                        {shopDisplayName || p.shop_name || p.vendor?.shop_name || p.vendor_name || p.seller_name}
                       </p>
                     </div>
 
@@ -346,9 +676,9 @@ export default function ShopPage({
                         <span className="text-[20px] font-bold text-[#C00078] leading-none">
                           ₹{price}
                         </span>
-                        {Number(p.original_price) > Number(price) ? (
+                        {Number(originalPrice) > Number(price) ? (
                           <span className="text-[13.5px] font-normal text-[#999999] line-through leading-none">
-                            ₹{p.original_price}
+                            ₹{originalPrice}
                           </span>
                         ) : null}
                         {p.discount_percentage > 0 && (
@@ -389,7 +719,12 @@ export default function ShopPage({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  onAddToCart(p)
+                                  onAddToCart({
+                                    ...p,
+                                    shop_name: shopDisplayName,
+                                    vendor_name: shopDisplayName,
+                                    brand: shopDisplayName,
+                                  })
                                 }}
                                 className="p-2 bg-theme-gradient text-white rounded-lg cursor-pointer shadow-xs flex items-center justify-center"
                                 aria-label="Add to bag"
@@ -403,10 +738,16 @@ export default function ShopPage({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation()
+                                const enrichedProduct = {
+                                  ...p,
+                                  shop_name: shopDisplayName,
+                                  vendor_name: shopDisplayName,
+                                  brand: shopDisplayName,
+                                }
                                 if (onBuyNow) {
-                                  onBuyNow(p)
+                                  onBuyNow(enrichedProduct)
                                 } else if (onSelectProduct) {
-                                  onSelectProduct(p)
+                                  onSelectProduct(enrichedProduct)
                                 }
                               }}
                               className="px-2.5 py-1.5 bg-neutral-900 hover:bg-black text-white text-xs font-bold rounded-lg cursor-pointer shadow-xs flex items-center gap-1 transition-colors"
@@ -439,10 +780,7 @@ export default function ShopPage({
                 <button
                   type="button"
                   disabled={safePage <= 1}
-                  onClick={() => {
-                    setCurrentPage((prev) => Math.max(1, prev - 1))
-                    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
+                  onClick={() => handlePageChange(Math.max(1, safePage - 1))}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                     safePage <= 1
                       ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'
@@ -461,10 +799,7 @@ export default function ShopPage({
                     <button
                       key={pageNum}
                       type="button"
-                      onClick={() => {
-                        setCurrentPage(pageNum)
-                        topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                      }}
+                      onClick={() => handlePageChange(pageNum)}
                       className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                         isCurrent
                           ? 'bg-[#C00078] text-white shadow-xs'
@@ -482,10 +817,7 @@ export default function ShopPage({
                 <button
                   type="button"
                   disabled={safePage >= totalPages}
-                  onClick={() => {
-                    setCurrentPage((prev) => Math.min(totalPages, prev + 1))
-                    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
+                  onClick={() => handlePageChange(Math.min(totalPages, safePage + 1))}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                     safePage >= totalPages
                       ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'
@@ -502,6 +834,60 @@ export default function ShopPage({
         </>
       )}
       </div>
+
+      {/* Portfolio Lightbox Modal */}
+      {selectedPortfolioItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+          onClick={() => setSelectedPortfolioItem(null)}
+        >
+          <div
+            className="relative bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden shadow-2xl flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between p-4 border-b border-neutral-100">
+              <div className="flex items-center gap-2">
+                <Store className="w-4 h-4 text-theme-primary" />
+                <span className="text-xs font-bold text-neutral-800">
+                  {shopDisplayName} Lookbook
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPortfolioItem(null)}
+                className="p-1 rounded-full text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Image View */}
+            <div className="relative aspect-4/3 sm:aspect-16/10 bg-neutral-950 flex items-center justify-center overflow-hidden">
+              <img
+                src={formatImageUrl(selectedPortfolioItem.image_url || selectedPortfolioItem.image)}
+                alt={selectedPortfolioItem.title || 'Lookbook Creation'}
+                className="max-h-full max-w-full object-contain"
+              />
+            </div>
+
+            {/* Description Caption */}
+            <div className="p-4 sm:p-5 overflow-y-auto max-h-48 text-xs text-neutral-600 leading-relaxed space-y-2">
+              {selectedPortfolioItem.title && (
+                <h4 className="font-bold text-sm text-neutral-900">
+                  {selectedPortfolioItem.title}
+                </h4>
+              )}
+              {selectedPortfolioItem.description && (
+                <p>{selectedPortfolioItem.description}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

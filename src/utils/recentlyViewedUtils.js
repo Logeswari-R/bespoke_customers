@@ -139,9 +139,10 @@ export function extractProductSnapshot(product) {
     product.vendor?.shop_name ||
     product.vendor_name ||
     product.vendor?.seller_name ||
+    product.seller_name ||
     product.brand ||
     product.vendor?.brand_business_name ||
-    'Bespoke Atelier'
+    (product.vendor_id ? `Shop #${product.vendor_id}` : '')
 
   const brandLogo = formatImageUrl(product.vendor?.img_path || product.brand_logo)
 

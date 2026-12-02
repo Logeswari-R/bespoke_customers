@@ -38,6 +38,8 @@ export default function Header({
   onOpenSupport,
   onOpenProfile,
   onOpenHistory,
+  onOpenDesigners,
+  onOpenShops,
   onCheckout,
   unreadNotificationsCount = null,
   isCartOpen: externalCartOpen,
@@ -186,6 +188,8 @@ export default function Header({
         onOpenProfile={onOpenProfile}
         onOpenHistory={onOpenHistory}
         unreadNotificationsCount={unreadNotificationsCount}
+        onOpenDesigners={onOpenDesigners}
+        onOpenShops={onOpenShops}
       />
 
       {/* 3. Category Navigation Bar (Desktop) */}
@@ -223,6 +227,8 @@ export default function Header({
         onOpenAuthModal={onOpenAuthModal}
         onOpenWishlist={handleTriggerWishlist}
         onOpenAccount={onOpenProfile || onOpenOrders}
+        onOpenDesigners={onOpenDesigners}
+        onOpenShops={onOpenShops}
       />
 
       {/* 6. Shopping Bag Slide-Over Drawer */}

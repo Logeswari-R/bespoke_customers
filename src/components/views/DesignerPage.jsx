@@ -1,6 +1,26 @@
 import React, { useState, useEffect } from 'react'
-import { ArrowLeft, Star, Heart, ShoppingBag, Sparkles, Zap, Check, Scissors } from 'lucide-react'
-import { getDesignerDetails, getProducts, isProductCustomizable } from '../../services/api'
+import {
+  ArrowLeft,
+  Star,
+  Heart,
+  ShoppingBag,
+  Sparkles,
+  Zap,
+  Check,
+  Scissors,
+  MapPin,
+  X,
+  Image as ImageIcon,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react'
+import {
+  getDesignerDetails,
+  getProducts,
+  getVendorPortfolio,
+  isProductCustomizable,
+  formatImageUrl,
+} from '../../services/api'
 import { notifyContentReady } from '../../utils/scrollRestoration'
 
 export default function DesignerPage({
@@ -17,6 +37,8 @@ export default function DesignerPage({
   const [designerData, setDesignerData] = useState(designer)
   const [products, setProducts] = useState([])
   const [isLoading, setIsLoading] = useState(true)
+  const [selectedPortfolioItem, setSelectedPortfolioItem] = useState(null)
+  const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false)
 
   const designerId = designer?.designer_id || designer?.id
 
@@ -57,7 +79,27 @@ export default function DesignerPage({
               prev?.designer_rating ||
               '5.0',
             description: details.description || prev?.description,
+            portfolio:
+              details.portfolio && details.portfolio.length > 0
+                ? details.portfolio
+                : prev?.portfolio || [],
           }))
+
+          // Fallback to vendor portfolio if details had no portfolio
+          if (!details.portfolio || details.portfolio.length === 0) {
+            try {
+              const portData = await getVendorPortfolio(targetVendorId)
+              if (portData && !ignore) {
+                setDesignerData((prev) => ({
+                  ...prev,
+                  description: prev?.description || portData.description,
+                  portfolio: portData.portfolio_images || [],
+                }))
+              }
+            } catch (pErr) {
+              console.warn('Designer portfolio fallback error:', pErr)
+            }
+          }
 
           if (Array.isArray(details.products) && details.products.length > 0) {
             setProducts(details.products)
@@ -104,7 +146,10 @@ export default function DesignerPage({
   }, [designerId])
 
   const currentDesigner = designerData || designer || {}
-  const designerName = currentDesigner.designer_name || 'Bespoke Couturier'
+  const designerName =
+    currentDesigner.shop_name ||
+    currentDesigner.designer_name ||
+    'Bespoke Couturier'
   const designerImage =
     currentDesigner.designer_image ||
     currentDesigner.img_path ||
@@ -182,6 +227,139 @@ export default function DesignerPage({
           </div>
         </div>
       </div>
+
+      {/* About the Couturier & Lookbook Portfolio Section */}
+      {((currentDesigner?.description && currentDesigner.description.trim()) || (currentDesigner?.portfolio && currentDesigner.portfolio.length > 0)) && (
+        <div className="border-b border-neutral-200/80 bg-white">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              
+              {/* Left Column: About & Couturier Story */}
+              <div className={`${currentDesigner?.portfolio && currentDesigner.portfolio.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-4`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-pink-50 text-theme-primary border border-pink-100">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Couture Atelier Story
+                  </span>
+                  {currentDesigner?.designer_rating && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                      <Star className="w-3 h-3 fill-amber-400 stroke-amber-400" />
+                      <span>{currentDesigner.designer_rating} Rating</span>
+                    </span>
+                  )}
+                  {currentDesigner?.designer_title && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-100">
+                      <span>{currentDesigner.designer_title}</span>
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 tracking-tight">
+                    About {designerName}
+                  </h2>
+                </div>
+
+                {currentDesigner?.description && (
+                  <div className="relative">
+                    <div
+                      className={`text-sm text-neutral-600 leading-relaxed space-y-3 font-normal transition-all duration-300 ${
+                        !isDescriptionExpanded && currentDesigner.description.length > 320
+                          ? 'max-h-28 overflow-hidden relative'
+                          : ''
+                      }`}
+                    >
+                      {currentDesigner.description.split(/\n\s*\n/).map((para, pIdx) => (
+                        <p key={pIdx} className="leading-relaxed">
+                          {para.trim()}
+                        </p>
+                      ))}
+                    </div>
+
+                    {!isDescriptionExpanded && currentDesigner.description.length > 320 && (
+                      <div className="absolute bottom-0 left-0 right-0 h-12 bg-gradient-to-t from-white to-transparent pointer-events-none" />
+                    )}
+
+                    {currentDesigner.description.length > 320 && (
+                      <button
+                        type="button"
+                        onClick={() => setIsDescriptionExpanded(!isDescriptionExpanded)}
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-theme-primary hover:text-theme-secondary transition-colors cursor-pointer"
+                      >
+                        {isDescriptionExpanded ? (
+                          <>
+                            <span>Read less</span>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Read full story</span>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Right Column: Compact Small Lookbook & Portfolio Gallery */}
+              {currentDesigner?.portfolio && currentDesigner.portfolio.length > 0 && (
+                <div className="lg:col-span-5 bg-neutral-50/80 rounded-2xl p-3 sm:p-4 border border-neutral-200/70">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-theme-primary" />
+                      <h3 className="text-xs font-bold text-neutral-800 uppercase tracking-wider">
+                        Couture Lookbook
+                      </h3>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-neutral-200 text-neutral-600">
+                      {currentDesigner.portfolio.length} Creations
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-neutral-500 mb-2.5">
+                    Click any creation to preview full lookbook details.
+                  </p>
+
+                  {/* Compact small-size thumbnails */}
+                  <div className="grid grid-cols-4 gap-2">
+                    {currentDesigner.portfolio.slice(0, 8).map((item, idx) => {
+                      const imgUrl = formatImageUrl(item.image_url || item.image)
+                      return (
+                        <div
+                          key={item.id || idx}
+                          onClick={() => setSelectedPortfolioItem(item)}
+                          className="group relative aspect-square rounded-lg overflow-hidden cursor-pointer bg-neutral-200 shadow-2xs hover:shadow-md transition-all border border-neutral-200/80 hover:border-theme-primary"
+                          title={item.title || `${designerName} Creation #${idx + 1}`}
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={item.title || `${designerName} Lookbook #${idx + 1}`}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                            loading="lazy"
+                          />
+                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                            <span className="text-[9px] text-white font-bold px-1 text-center line-clamp-1 drop-shadow-xs">
+                              View
+                            </span>
+                          </div>
+                          {idx === 7 && currentDesigner.portfolio.length > 8 && (
+                            <div className="absolute inset-0 bg-black/65 backdrop-blur-2xs flex items-center justify-center text-white font-bold text-[10px]">
+                              +{currentDesigner.portfolio.length - 7}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Designer Products */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
@@ -315,9 +493,9 @@ export default function DesignerPage({
                       {/* Row 2: Vendor / shop name */}
                       <p
                         className="text-[13.5px] font-normal text-[#77717C] text-left truncate mt-1"
-                        title={p.vendor_name || designerName}
+                        title={designerName || p.shop_name || p.vendor?.shop_name || p.vendor_name}
                       >
-                        {p.vendor_name || designerName}
+                        {designerName || p.shop_name || p.vendor?.shop_name || p.vendor_name}
                       </p>
                     </div>
 
@@ -371,7 +549,12 @@ export default function DesignerPage({
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  onAddToCart(p)
+                                  onAddToCart({
+                                    ...p,
+                                    shop_name: designerName || p.shop_name,
+                                    vendor_name: designerName || p.vendor_name,
+                                    brand: designerName || p.brand,
+                                  })
                                 }}
                                 className="p-1.5 bg-[#C00078] hover:bg-[#A80069] text-white rounded-lg cursor-pointer shadow-2xs flex items-center justify-center transition-colors"
                                 aria-label="Add to bag"
@@ -385,10 +568,16 @@ export default function DesignerPage({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation()
+                                const enrichedProduct = {
+                                  ...p,
+                                  shop_name: designerName || p.shop_name,
+                                  vendor_name: designerName || p.vendor_name,
+                                  brand: designerName || p.brand,
+                                }
                                 if (onBuyNow) {
-                                  onBuyNow(p)
+                                  onBuyNow(enrichedProduct)
                                 } else if (onSelectProduct) {
-                                  onSelectProduct(p)
+                                  onSelectProduct(enrichedProduct)
                                 }
                               }}
                               className="px-2.5 py-1 bg-[#222222] hover:bg-[#111111] text-white text-[11px] font-bold rounded-lg cursor-pointer shadow-2xs flex items-center gap-1 transition-colors"
@@ -408,6 +597,60 @@ export default function DesignerPage({
           </div>
         )}
       </div>
+
+      {/* Portfolio Lightbox Modal */}
+      {selectedPortfolioItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+          onClick={() => setSelectedPortfolioItem(null)}
+        >
+          <div
+            className="relative bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden shadow-2xl flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between p-4 border-b border-neutral-100">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-theme-primary" />
+                <span className="text-xs font-bold text-neutral-800">
+                  {designerName} Couture Lookbook
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPortfolioItem(null)}
+                className="p-1 rounded-full text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Image View */}
+            <div className="relative aspect-4/3 sm:aspect-16/10 bg-neutral-950 flex items-center justify-center overflow-hidden">
+              <img
+                src={formatImageUrl(selectedPortfolioItem.image_url || selectedPortfolioItem.image)}
+                alt={selectedPortfolioItem.title || 'Lookbook Creation'}
+                className="max-h-full max-w-full object-contain"
+              />
+            </div>
+
+            {/* Description Caption */}
+            <div className="p-4 sm:p-5 overflow-y-auto max-h-48 text-xs text-neutral-600 leading-relaxed space-y-2">
+              {selectedPortfolioItem.title && (
+                <h4 className="font-bold text-sm text-neutral-900">
+                  {selectedPortfolioItem.title}
+                </h4>
+              )}
+              {selectedPortfolioItem.description && (
+                <p>{selectedPortfolioItem.description}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

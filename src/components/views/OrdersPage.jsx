@@ -25,6 +25,7 @@ import {
   SlidersHorizontal,
   X,
   Filter,
+  MapPin,
 } from 'lucide-react'
 import {
   getUserOrders,
@@ -831,6 +832,21 @@ export default function OrdersPage({
                 (parseFloat(products[0]?.item_price) > 0 ? parseFloat(products[0]?.item_price) : null) ||
                 0
 
+              const addr = order.deliveried_address || order.delivery_address || order.address || {}
+              const recipientName = order.shipping_name || addr.name || null
+              const deliveryAddressStr =
+                order.shipping_address ||
+                addr.full_address ||
+                [
+                  addr.house_building_name,
+                  addr.area_colony,
+                  addr.landmark_nearby,
+                  addr.city,
+                  addr.state ? `${addr.state} - ${addr.pincode}` : addr.pincode,
+                ]
+                  .filter(Boolean)
+                  .join(', ') || null
+
               return (
                 <div
                   key={orderId}
@@ -840,7 +856,7 @@ export default function OrdersPage({
                   {/* 1. ORDER HEADER BAR (Refined luxury proportions) */}
                   {/* ========================================================= */}
                   <div className="bg-[#FFF5FA] px-3 sm:px-3.5 py-2 border-b border-[#F0E5EC] flex flex-wrap items-center justify-between gap-2.5 text-xs">
-                    {/* Left: 3 Metadata items with brand magenta outline icons */}
+                    {/* Left: Metadata items with brand magenta outline icons */}
                     <div className="flex flex-wrap items-center gap-3 sm:gap-5">
                       {/* Order Placed */}
                       <div className="flex items-center gap-1.5">
@@ -880,6 +896,24 @@ export default function OrdersPage({
                           </span>
                         </div>
                       </div>
+
+                      {/* Ship To / Delivery Address */}
+                      {deliveryAddressStr && (
+                        <div className="flex items-center gap-1.5 max-w-[200px] sm:max-w-[260px] group/addr">
+                          <MapPin className="w-3 h-3 text-[#C00078] shrink-0" />
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-[#77717C] font-normal block leading-none">
+                              Ship To
+                            </span>
+                            <span
+                              className="text-[11.5px] font-semibold text-[#24212A] block leading-tight mt-0.5 truncate cursor-help"
+                              title={`${recipientName ? recipientName + ' • ' : ''}${deliveryAddressStr}`}
+                            >
+                              {recipientName ? `${recipientName}: ` : ''}{deliveryAddressStr}
+                            </span>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Right side: Status Badge + Solid Magenta Invoice Button + White Order Details Button */}

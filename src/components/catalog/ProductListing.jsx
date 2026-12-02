@@ -13,6 +13,13 @@ import {
 } from 'lucide-react'
 import { NAVIGATION_CATEGORIES } from '../../data/navigationData'
 import { isProductCustomizable, isProductActive } from '../../services/api'
+import {
+  getSavedPage,
+  saveCurrentPage,
+  clearSavedPage,
+  saveLastClickedProduct,
+  notifyContentReady,
+} from '../../utils/scrollRestoration'
 
 export default function ProductListing({
   activeFilter,
@@ -80,12 +87,38 @@ export default function ProductListing({
 
   // Pagination Configuration: Exactly 15 items per page
   const ITEMS_PER_PAGE = 15
-  const [currentPage, setCurrentPage] = useState(1)
+  const [currentPage, setCurrentPage] = useState(() => getSavedPage('catalog', 1))
   const topRef = useRef(null)
+  const prevListingFiltersRef = useRef(null)
 
   useEffect(() => {
-    setCurrentPage(1)
+    const currentFilters = { activeFilter, sortBy }
+    if (!prevListingFiltersRef.current) {
+      prevListingFiltersRef.current = currentFilters
+      return
+    }
+    const changed =
+      prevListingFiltersRef.current.activeFilter !== activeFilter ||
+      prevListingFiltersRef.current.sortBy !== sortBy
+
+    if (changed) {
+      prevListingFiltersRef.current = currentFilters
+      setCurrentPage(1)
+      clearSavedPage('catalog')
+    }
   }, [activeFilter, sortBy])
+
+  useEffect(() => {
+    if (products && products.length > 0) {
+      notifyContentReady()
+    }
+  }, [products])
+
+  const handlePageChange = (newPage) => {
+    setCurrentPage(newPage)
+    saveCurrentPage('catalog', newPage)
+    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const totalItems = filteredProducts.length
   const totalPages = Math.max(1, Math.ceil(totalItems / ITEMS_PER_PAGE))
@@ -297,6 +330,8 @@ export default function ProductListing({
               return (
                 <div
                   key={product.unique_id || `${product.id}-${product.variant_id || 0}`}
+                  id={`product-${product.id}`}
+                  data-product-id={product.id}
                   className="group bg-white rounded-2xl overflow-hidden border border-neutral-200/70 hover:border-neutral-300 shadow-xs hover:shadow-xl transition-all duration-300 flex flex-col"
                 >
                   {/* Product Image & Badges */}
@@ -425,9 +460,9 @@ export default function ProductListing({
                       <div className="flex items-center justify-between gap-1.5 mt-1">
                         <p
                           className="text-[12px] font-normal text-[#77717C] text-left truncate"
-                          title={product.shop_name || product.vendor?.shop_name || product.vendor_name || product.brand || 'Bespoke Atelier'}
+                          title={product.shop_name || product.vendor?.shop_name || product.vendor_name || product.seller_name || product.brand || (product.vendor_id ? `Shop #${product.vendor_id}` : '')}
                         >
-                          {product.shop_name || product.vendor?.shop_name || product.vendor_name || product.brand || 'Bespoke Atelier'}
+                          {product.shop_name || product.vendor?.shop_name || product.vendor_name || product.seller_name || product.brand || (product.vendor_id ? `Shop #${product.vendor_id}` : '')}
                         </p>
                         {product.variant_name && (
                           <span className="text-[10px] font-semibold text-neutral-600 bg-neutral-100 px-2 py-0.5 rounded-full border border-neutral-200/60 truncate max-w-[110px] shrink-0" title={`Variant: ${product.variant_name}`}>
@@ -441,11 +476,11 @@ export default function ProductListing({
                     <div className="border-t border-[#F0E5EC] mt-3 pt-3 flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center flex-wrap gap-2">
                         <span className="text-[17px] font-bold text-[#C00078] tabular-nums leading-none">
-                          ₹{product.price}
+                          ₹{Math.round(Number(product.price)).toLocaleString('en-IN')}
                         </span>
-                        {Number(product.originalPrice) > Number(product.price) ? (
+                        {Number(product.original_price ?? product.actual_price ?? product.originalPrice) > Number(product.price) ? (
                           <span className="text-[13px] font-normal text-[#999999] line-through tabular-nums leading-none">
-                            ₹{product.originalPrice}
+                            ₹{Math.round(Number(product.original_price ?? product.actual_price ?? product.originalPrice)).toLocaleString('en-IN')}
                           </span>
                         ) : null}
                         {product.discount_percentage > 0 && (
@@ -534,10 +569,7 @@ export default function ProductListing({
                 <button
                   type="button"
                   disabled={safePage <= 1}
-                  onClick={() => {
-                    setCurrentPage((prev) => Math.max(1, prev - 1))
-                    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
+                  onClick={() => handlePageChange(Math.max(1, safePage - 1))}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                     safePage <= 1
                       ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'
@@ -556,10 +588,7 @@ export default function ProductListing({
                     <button
                       key={pageNum}
                       type="button"
-                      onClick={() => {
-                        setCurrentPage(pageNum)
-                        topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                      }}
+                      onClick={() => handlePageChange(pageNum)}
                       className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                         isCurrent
                           ? 'bg-[#C00078] text-white shadow-xs'
@@ -577,12 +606,17 @@ export default function ProductListing({
                 <button
                   type="button"
                   disabled={safePage >= totalPages}
-                  onClick={() => {
-                    setCurrentPage((prev) => Math.min(totalPages, prev + 1))
-                    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
+                  onClick={() => handlePageChange(Math.min(totalPages, safePage + 1))}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                     safePage >= totalPages
+                      ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'
+                      : 'bg-white text-neutral-700 hover:bg-neutral-100 border border-neutral-200 shadow-2xs cursor-pointer'
+                  }`}
+                  aria-label="Next Page"
+                >
+                  <span className="hidden sm:inline">Next</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
                       ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'
                       : 'bg-white text-neutral-700 hover:bg-neutral-100 border border-neutral-200 shadow-2xs cursor-pointer'
                   }`}

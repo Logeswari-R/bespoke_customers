@@ -12,6 +12,11 @@ import {
   Eye,
   AlertCircle,
   HelpCircle,
+  Maximize2,
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+  Info,
 } from 'lucide-react'
 import {
   getMeasurementSchema,
@@ -20,6 +25,120 @@ import {
   deleteMeasurementProfile,
   formatImageUrl,
 } from '../../services/api'
+
+// Comprehensive tailoring guide instructions & tips for each measurement point
+export const MEASUREMENT_GUIDES = {
+  bust: {
+    title: 'Bust Measurement',
+    instruction: 'Wrap measuring tape around the fullest part of your bust, keeping the tape level and snug across your back.',
+    tip: 'Wear the unpadded or lightly lined bra you plan to wear with this garment.',
+  },
+  waist: {
+    title: 'Natural Waist',
+    instruction: 'Wrap tape around your natural waistline, usually 1 to 2 inches above your navel at the narrowest part of your torso.',
+    tip: 'Stand in a relaxed posture and exhale normally without pulling the tape too tight.',
+  },
+  'under bust': {
+    title: 'Under Bust (Ribcage)',
+    instruction: 'Place measuring tape directly underneath your breasts around the ribcage where your bra band sits.',
+    tip: 'Keep the tape snug and straight all the way around your back.',
+  },
+  hip: {
+    title: 'Hip & Seat',
+    instruction: 'Stand with feet together. Wrap the measuring tape around the fullest, widest part of your hips and buttocks.',
+    tip: 'Keep the tape parallel to the floor without letting it slip or angle down.',
+  },
+  'shoulder width': {
+    title: 'Shoulder Width',
+    instruction: 'Measure across your upper back from the outer tip of your left shoulder bone straight to the right shoulder bone.',
+    tip: 'Follow the gentle natural contour across the top of your upper shoulders.',
+  },
+  shoulder: {
+    title: 'Shoulder Length',
+    instruction: 'Measure from the base of the neck along the shoulder seam to the outer shoulder tip bone.',
+    tip: 'Keep your arms relaxed at your sides.',
+  },
+  'sleeve length': {
+    title: 'Sleeve Length',
+    instruction: 'With arm relaxed or slightly bent, measure from the outer shoulder tip down along the outside of the arm to your desired cuff length.',
+    tip: 'For full sleeves, measure to the wrist bone; for 3/4 sleeves, measure to mid-forearm.',
+  },
+  'top length': {
+    title: 'Top / Kurti Length',
+    instruction: 'Measure straight down from the highest point of your shoulder seam, over the bust apex, to where you want the top or tunic to end.',
+    tip: 'Stand upright and look straight ahead while taking this measurement.',
+  },
+  'kurti length': {
+    title: 'Kurti Length',
+    instruction: 'Measure straight down from the highest point of your shoulder over the chest to your desired kurti length (knee, calf, or ankle).',
+    tip: 'Wear the footwear or heels you intend to style with this kurti.',
+  },
+  'skirt length': {
+    title: 'Skirt / Lehenga Length',
+    instruction: 'Measure from your natural waistline (where you tie your waistband) straight down over your hips to the floor or desired hemline.',
+    tip: 'Wear the shoes you plan to wear so the bottom hem rests at the perfect height.',
+  },
+  'blouse length': {
+    title: 'Blouse Length',
+    instruction: 'Measure from the top of the shoulder seam straight down over the apex of the bust to the bottom edge of the blouse.',
+    tip: 'Standard saree blouses typically sit 1 to 2 inches below the bustline.',
+  },
+  'jacket length': {
+    title: 'Jacket Length',
+    instruction: 'Measure from the base of the back collar/shoulder down to the bottom hem of the jacket or blazer.',
+    tip: 'Typically finishes around mid-hip level for a standard tailored fit.',
+  },
+  chest: {
+    title: 'Chest Circumference',
+    instruction: 'Measure around the fullest part of the chest, under the armpits, keeping the tape level across your shoulder blades.',
+    tip: 'Stand relaxed with arms resting naturally at your sides.',
+  },
+  biceps: {
+    title: 'Biceps / Upper Arm',
+    instruction: 'Measure around the fullest part of your upper arm between shoulder and elbow while keeping arm relaxed.',
+    tip: 'Do not flex your bicep to ensure comfortable sleeve movement.',
+  },
+  neck: {
+    title: 'Neck Circumference',
+    instruction: 'Wrap the tape around the base of your neck where a shirt collar sits, leaving room for one finger inside.',
+    tip: 'Leave comfortable breathing space so the collar is never restrictive.',
+  },
+  inseam: {
+    title: 'Inseam Length',
+    instruction: 'Measure along the inside of your leg from the crotch point straight down to the bottom of the ankle bone.',
+    tip: 'Best measured while standing straight against a flat wall.',
+  },
+  outseam: {
+    title: 'Outseam (Pant Length)',
+    instruction: 'Measure along the outside of the leg from the waistband down to the bottom of your footwear or ankle.',
+    tip: 'Stand straight with feet flat on the floor.',
+  },
+  height: {
+    title: 'Total Body Height',
+    instruction: 'Stand barefoot with heels and back against a flat wall and measure straight from top of head to the floor.',
+    tip: 'Keep head level and look forward.',
+  },
+  'pant length': {
+    title: 'Pant Length',
+    instruction: 'Measure from the waistline down along the outside of your leg to your desired pant hemline.',
+    tip: 'Stand straight and let the tape hang straight down.',
+  },
+}
+
+export function getMeasurementGuide(rawName) {
+  const norm = String(rawName || '').toLowerCase().replace(/_/g, ' ').trim()
+  if (MEASUREMENT_GUIDES[norm]) return MEASUREMENT_GUIDES[norm]
+  for (const [k, v] of Object.entries(MEASUREMENT_GUIDES)) {
+    if (norm.includes(k) || k.includes(norm)) {
+      return v
+    }
+  }
+  return {
+    title: rawName || 'Measurement Guide',
+    instruction: 'Measure snugly using a soft measuring tape without pulling too tight.',
+    tip: 'Stand in a relaxed, natural posture for the most comfortable fit.',
+  }
+}
 
 export default function MeasurementsPage({
   currentUser,
@@ -49,6 +168,41 @@ export default function MeasurementsPage({
 
   // Master schema lookup dictionary to map measurement_id -> { name, image }
   const [schemaDictionary, setSchemaDictionary] = useState({})
+
+  // Interactive visual measurement guide active state & preview modal
+  const [activeFieldId, setActiveFieldId] = useState(null)
+  const [previewImageModal, setPreviewImageModal] = useState(null)
+  const [failedImages, setFailedImages] = useState({})
+
+  const handleImgError = (id) => {
+    setFailedImages((prev) => ({ ...prev, [String(id)]: true }))
+  }
+
+  // Active field object in schema
+  const activeField = useMemo(() => {
+    if (!schemaFields || schemaFields.length === 0) return null
+    if (activeFieldId) {
+      const found = schemaFields.find((f) => String(f.id) === String(activeFieldId))
+      if (found) return found
+    }
+    return schemaFields[0]
+  }, [schemaFields, activeFieldId])
+
+  const handleNextField = () => {
+    if (!schemaFields || schemaFields.length === 0) return
+    const currentIndex = schemaFields.findIndex((f) => String(f.id) === String(activeField?.id))
+    if (currentIndex >= 0 && currentIndex < schemaFields.length - 1) {
+      setActiveFieldId(schemaFields[currentIndex + 1].id)
+    }
+  }
+
+  const handlePrevField = () => {
+    if (!schemaFields || schemaFields.length === 0) return
+    const currentIndex = schemaFields.findIndex((f) => String(f.id) === String(activeField?.id))
+    if (currentIndex > 0) {
+      setActiveFieldId(schemaFields[currentIndex - 1].id)
+    }
+  }
 
   // Default Profile ID (persisted in localStorage & backend state)
   const userId = currentUser?.id || currentUser?.user_id
@@ -160,6 +314,9 @@ export default function MeasurementsPage({
       const res = await getMeasurementSchema(gender)
       if (res?.status && Array.isArray(res.data)) {
         setSchemaFields(res.data)
+        if (res.data.length > 0) {
+          setActiveFieldId(res.data[0].id)
+        }
         // Also update dictionary
         setSchemaDictionary((prev) => {
           const next = { ...prev }
@@ -181,6 +338,7 @@ export default function MeasurementsPage({
     setMeasurementValues({})
     setFormError('')
     setMakeDefaultCheckbox(profiles.length === 0)
+    setActiveFieldId(null)
     handleGenderSwitch('FEMALE')
     setIsModalOpen(true)
   }
@@ -193,6 +351,7 @@ export default function MeasurementsPage({
     setSelectedGender(gender)
     setFormError('')
     setMakeDefaultCheckbox(Number(prof.id) === Number(defaultProfileId))
+    setActiveFieldId(null)
 
     // Populate measurement values
     const vals = {}
@@ -676,18 +835,34 @@ export default function MeasurementsPage({
                 {(viewingProfile.measurements || []).map((m, idx) => {
                   const metaName = resolveMeasurementName(m.measurement_id, m.name || m.label)
                   const schemaItem = schemaDictionary[String(m.measurement_id)]
+                  const imgUrl = schemaItem?.image ? formatImageUrl(schemaItem.image) : null
+                  const guide = getMeasurementGuide(metaName)
                   return (
                     <div
                       key={idx}
                       className="bg-neutral-50/90 border border-[#F0E5EC] rounded-xl p-3 flex items-center justify-between"
                     >
                       <div className="flex items-center gap-2 truncate pr-2">
-                        {schemaItem?.image && (
-                          <img
-                            src={formatImageUrl(schemaItem.image)}
-                            alt={metaName}
-                            className="w-5 h-5 rounded-md object-cover shrink-0"
-                          />
+                        {imgUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewImageModal({
+                                title: metaName,
+                                image: imgUrl,
+                                instruction: guide.instruction,
+                                tip: guide.tip,
+                              })
+                            }}
+                            className="w-7 h-7 rounded-lg overflow-hidden border border-[#F0E5EC] bg-white shrink-0 hover:ring-2 hover:ring-[#C00078] transition-all cursor-pointer shadow-2xs group/viewimg flex items-center justify-center"
+                            title="Click to view full measurement diagram"
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={metaName}
+                              className="w-full h-full object-cover group-hover/viewimg:scale-110 transition-transform"
+                            />
+                          </button>
                         )}
                         <span className="text-xs text-[#24212A] font-medium truncate">
                           {metaName}
@@ -727,18 +902,24 @@ export default function MeasurementsPage({
         </div>
       )}
 
-      {/* Create / Edit Measurement Profile Modal */}
+      {/* Create / Edit Measurement Profile Modal with Prominent Visual Guide */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white rounded-2xl sm:rounded-3xl p-6 sm:p-8 max-w-2xl w-full shadow-2xl border border-[#F0E5EC] my-8 animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-7 max-w-4xl lg:max-w-5xl w-full shadow-2xl border border-[#F0E5EC] my-auto animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[92vh]">
             {/* Modal Header */}
-            <div className="flex items-start justify-between pb-4 mb-5 border-b border-[#F0E5EC]">
+            <div className="flex items-start justify-between pb-3.5 mb-4 border-b border-[#F0E5EC] shrink-0">
               <div>
-                <h3 className="text-lg sm:text-xl font-extrabold text-[#24212A] tracking-tight">
-                  {editingProfile ? 'Edit Measurement Profile' : 'New Custom Measurement Profile'}
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-lg sm:text-xl font-extrabold text-[#24212A] tracking-tight">
+                    {editingProfile ? 'Edit Measurement Profile' : 'New Custom Measurement Profile'}
+                  </h3>
+                  <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-bold text-[#C00078] bg-pink-50 border border-pink-200/80 px-2.5 py-0.5 rounded-full">
+                    <Sparkles className="w-3 h-3" />
+                    <span>Visual Tailoring Guide</span>
+                  </span>
+                </div>
                 <p className="text-xs text-[#77717C] mt-0.5">
-                  Enter your body dimensions in inches for personalized made-to-measure tailoring.
+                  Select each body measurement to see where and how to measure before entering your dimensions in inches.
                 </p>
               </div>
               <button
@@ -752,15 +933,15 @@ export default function MeasurementsPage({
             </div>
 
             {formError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center gap-2">
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700 flex items-center gap-2 shrink-0">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>{formError}</span>
               </div>
             )}
 
-            <form onSubmit={handleSaveProfile} className="space-y-4">
+            <form onSubmit={handleSaveProfile} className="flex-1 flex flex-col overflow-hidden">
               {/* Profile Name & Garment Department Tabs */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 shrink-0">
                 <div>
                   <label className="block text-xs font-bold text-[#24212A] mb-1">
                     Profile Name <span className="text-[#C00078]">*</span>
@@ -774,7 +955,7 @@ export default function MeasurementsPage({
                       if (formError) setFormError('')
                     }}
                     placeholder="e.g. My Festive Fit / Loki Formal"
-                    className="w-full px-3.5 py-2.5 text-xs text-[#24212A] bg-white border border-[#F0E5EC] rounded-xl focus:border-[#C00078] focus:ring-1 focus:ring-[#C00078]/20 outline-none font-bold"
+                    className="w-full px-3.5 py-2 text-xs text-[#24212A] bg-white border border-[#F0E5EC] rounded-xl focus:border-[#C00078] focus:ring-1 focus:ring-[#C00078]/20 outline-none font-bold shadow-2xs"
                   />
                 </div>
 
@@ -804,68 +985,247 @@ export default function MeasurementsPage({
                 </div>
               </div>
 
-              {/* Dynamic Measurement Inputs from API Schema */}
-              <div className="pt-2">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-[#24212A]">
-                    Body Measurements (in Inches &quot;)
-                  </span>
-                  <span className="text-[11px] text-[#77717C]">
-                    Loaded from {selectedGender.toLowerCase()} tailor schema
-                  </span>
+              {/* Main Body: Two Columns (Inputs Grid on left, Visual Guide Showcase on right) */}
+              <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-4 overflow-y-auto pr-1">
+                {/* Left Column: Measurement Input Cards */}
+                <div className="md:col-span-7 flex flex-col space-y-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-[#24212A]">
+                      Body Measurements (in Inches &quot;)
+                    </span>
+                    <span className="text-[11px] text-[#77717C]">
+                      {Object.values(measurementValues).filter((v) => v !== '').length} of {schemaFields.length} entered
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {schemaFields.length === 0 ? (
+                      <div className="col-span-2 text-center py-8 text-xs text-neutral-400">
+                        Loading measurement matrix...
+                      </div>
+                    ) : (
+                      schemaFields.map((f) => {
+                        const label = resolveMeasurementName(f.id, f.name)
+                        const val = measurementValues[String(f.id)] || ''
+                        const isActive = String(f.id) === String(activeField?.id)
+                        const imgUrl = formatImageUrl(f.image)
+                        const guide = getMeasurementGuide(label)
+                        const isBroken = failedImages[String(f.id)]
+
+                        return (
+                          <div
+                            key={f.id}
+                            onClick={() => setActiveFieldId(f.id)}
+                            className={`p-2.5 rounded-xl border transition-all cursor-pointer relative ${
+                              isActive
+                                ? 'border-[#C00078] bg-[#FFF5FA] ring-2 ring-[#C00078]/20 shadow-xs'
+                                : 'border-[#F0E5EC] bg-neutral-50/70 hover:bg-white hover:border-pink-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <label className="text-[11px] font-bold text-[#24212A] truncate cursor-pointer">
+                                {label}
+                              </label>
+                              {/* Thumbnail button: click to open zoom modal */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setActiveFieldId(f.id)
+                                  setPreviewImageModal({
+                                    title: label,
+                                    image: isBroken ? null : imgUrl,
+                                    instruction: guide.instruction,
+                                    tip: guide.tip,
+                                  })
+                                }}
+                                className="w-8 h-8 rounded-lg overflow-hidden border border-[#F0E5EC] bg-white shrink-0 flex items-center justify-center hover:border-[#C00078] hover:ring-1 hover:ring-[#C00078] transition-all group/btn cursor-pointer shadow-2xs"
+                                title="Click to view large measurement diagram"
+                              >
+                                {imgUrl && !isBroken ? (
+                                  <img
+                                    src={imgUrl}
+                                    alt={label}
+                                    onError={() => handleImgError(f.id)}
+                                    className="w-full h-full object-cover group-hover/btn:scale-110 transition-transform"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center bg-pink-50 text-[#C00078]">
+                                    <Ruler className="w-4 h-4" />
+                                  </div>
+                                )}
+                              </button>
+                            </div>
+
+                            <div className="flex items-center">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={val}
+                                onFocus={() => setActiveFieldId(f.id)}
+                                onChange={(e) =>
+                                  setMeasurementValues({
+                                    ...measurementValues,
+                                    [String(f.id)]: e.target.value,
+                                  })
+                                }
+                                placeholder="e.g. 34.0"
+                                className="w-full px-2.5 py-1.5 text-xs text-[#24212A] bg-white border border-[#F0E5EC] rounded-lg focus:border-[#C00078] outline-none font-bold shadow-2xs"
+                              />
+                              <span className="text-xs text-neutral-400 ml-1.5">&quot;</span>
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pr-1">
-                  {schemaFields.length === 0 ? (
-                    <div className="col-span-3 text-center py-6 text-xs text-neutral-400">
-                      Loading measurement matrix...
-                    </div>
-                  ) : (
-                    schemaFields.map((f) => {
-                      const label = resolveMeasurementName(f.id, f.name)
-                      const val = measurementValues[String(f.id)] || ''
+                {/* Right Column: Prominent Visual Measurement Guide Showcase */}
+                <div className="md:col-span-5 bg-gradient-to-b from-[#FFF5FA]/80 to-pink-50/30 rounded-2xl border border-pink-200/80 p-3.5 sm:p-4 flex flex-col justify-between">
+                  {activeField ? (
+                    (() => {
+                      const activeLabel = resolveMeasurementName(activeField.id, activeField.name)
+                      const activeImgUrl = formatImageUrl(activeField.image)
+                      const activeGuide = getMeasurementGuide(activeLabel)
+                      const isBroken = failedImages[String(activeField.id)]
+                      const activeVal = measurementValues[String(activeField.id)] || ''
+                      const currentIndex = schemaFields.findIndex((f) => String(f.id) === String(activeField.id))
+
                       return (
-                        <div
-                          key={f.id}
-                          className="p-2.5 bg-neutral-50/90 rounded-xl border border-[#F0E5EC] hover:border-pink-200 transition-colors"
-                        >
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="block text-[11px] font-bold text-[#24212A] truncate pr-1">
-                              {label}
-                            </label>
-                            {f.image && (
-                              <img
-                                src={formatImageUrl(f.image)}
-                                alt={label}
-                                className="w-4 h-4 rounded-md object-cover shrink-0"
-                              />
-                            )}
-                          </div>
-                          <div className="flex items-center">
-                            <input
-                              type="number"
-                              step="0.5"
-                              value={val}
-                              onChange={(e) =>
-                                setMeasurementValues({
-                                  ...measurementValues,
-                                  [String(f.id)]: e.target.value,
+                        <div className="space-y-3 flex-1 flex flex-col">
+                          {/* Header with Title & Enlarge button */}
+                          <div className="flex items-center justify-between border-b border-pink-100 pb-2">
+                            <div>
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#C00078] bg-pink-100/70 px-2 py-0.5 rounded-md">
+                                Point {currentIndex + 1} of {schemaFields.length}
+                              </span>
+                              <h4 className="text-sm sm:text-base font-extrabold text-[#24212A] mt-1">
+                                {activeLabel} Guide
+                              </h4>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewImageModal({
+                                  title: activeLabel,
+                                  image: isBroken ? null : activeImgUrl,
+                                  instruction: activeGuide.instruction,
+                                  tip: activeGuide.tip,
                                 })
                               }
-                              placeholder="e.g. 34.0"
-                              className="w-full px-2.5 py-1.5 text-xs text-[#24212A] bg-white border border-[#F0E5EC] rounded-lg focus:border-[#C00078] outline-none font-bold"
-                            />
-                            <span className="text-xs text-neutral-400 ml-1.5">&quot;</span>
+                              className="px-2.5 py-1.5 bg-white hover:bg-pink-50 border border-pink-200 text-[#C00078] rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
+                              title="Enlarge diagram to fullscreen"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                              <span className="text-[11px]">Enlarge</span>
+                            </button>
+                          </div>
+
+                          {/* LARGE, CLEAR MEASUREMENT PICTURE */}
+                          <div
+                            onClick={() =>
+                              setPreviewImageModal({
+                                title: activeLabel,
+                                image: isBroken ? null : activeImgUrl,
+                                instruction: activeGuide.instruction,
+                                tip: activeGuide.tip,
+                              })
+                            }
+                            className="w-full h-48 sm:h-56 bg-white rounded-xl border border-pink-100 flex items-center justify-center p-2 relative group cursor-zoom-in overflow-hidden shadow-2xs"
+                          >
+                            {activeImgUrl && !isBroken ? (
+                              <img
+                                src={activeImgUrl}
+                                alt={activeLabel}
+                                onError={() => handleImgError(activeField.id)}
+                                className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform duration-200"
+                              />
+                            ) : (
+                              <div className="text-center p-4">
+                                <Ruler className="w-12 h-12 text-[#C00078]/60 mx-auto mb-2" />
+                                <p className="text-xs font-bold text-neutral-700">{activeLabel}</p>
+                                <p className="text-[11px] text-neutral-400 mt-1">Follow tailoring instructions below</p>
+                              </div>
+                            )}
+                            <div className="absolute bottom-2 right-2 px-2 py-1 bg-black/60 backdrop-blur-xs text-white text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                              <ZoomIn className="w-3 h-3" />
+                              <span>Click to Zoom</span>
+                            </div>
+                          </div>
+
+                          {/* Step-by-Step Instructions */}
+                          <div className="bg-white/90 rounded-xl p-3 border border-pink-100/80 space-y-1.5">
+                            <div className="flex items-start gap-1.5">
+                              <Info className="w-3.5 h-3.5 text-[#C00078] shrink-0 mt-0.5" />
+                              <p className="text-xs font-medium text-neutral-700 leading-relaxed">
+                                {activeGuide.instruction}
+                              </p>
+                            </div>
+                            {activeGuide.tip && (
+                              <p className="text-[11px] text-amber-700 font-medium pl-5 bg-amber-50/70 p-1.5 rounded-lg border border-amber-200/50">
+                                <strong>💡 Atelier Tip:</strong> {activeGuide.tip}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Direct Value Input right inside guide */}
+                          <div className="bg-white rounded-xl p-2.5 border border-pink-100 flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[#24212A] truncate">
+                              {activeLabel} Value:
+                            </span>
+                            <div className="flex items-center w-28 shrink-0">
+                              <input
+                                type="number"
+                                step="0.5"
+                                value={activeVal}
+                                onChange={(e) =>
+                                  setMeasurementValues({
+                                    ...measurementValues,
+                                    [String(activeField.id)]: e.target.value,
+                                  })
+                                }
+                                placeholder="e.g. 34.0"
+                                className="w-full px-2.5 py-1.5 text-xs text-[#24212A] bg-pink-50/50 border border-[#C00078]/40 rounded-lg focus:border-[#C00078] outline-none font-bold text-center"
+                              />
+                              <span className="text-xs font-bold text-neutral-400 ml-1.5">&quot;</span>
+                            </div>
+                          </div>
+
+                          {/* Step Navigation Controls */}
+                          <div className="flex items-center justify-between gap-2 pt-1 mt-auto">
+                            <button
+                              type="button"
+                              onClick={handlePrevField}
+                              disabled={currentIndex === 0}
+                              className="flex-1 py-1.5 px-2 bg-white hover:bg-neutral-50 text-neutral-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg border border-neutral-200 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                              <span>Previous</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleNextField}
+                              disabled={currentIndex === schemaFields.length - 1}
+                              className="flex-1 py-1.5 px-2 bg-[#C00078] hover:bg-[#97005F] text-white disabled:opacity-40 disabled:cursor-not-allowed rounded-lg text-xs font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                            >
+                              <span>Next Point</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       )
-                    })
+                    })()
+                  ) : (
+                    <div className="text-center py-12 text-xs text-neutral-400">
+                      Select a measurement on the left to see the guide picture.
+                    </div>
                   )}
                 </div>
               </div>
 
               {/* Set as Default Profile Checkbox */}
-              <div className="pt-2">
+              <div className="pt-3 shrink-0">
                 <label className="flex items-center gap-2.5 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -880,7 +1240,7 @@ export default function MeasurementsPage({
               </div>
 
               {/* Modal Actions */}
-              <div className="flex items-center gap-3 pt-4 border-t border-[#F0E5EC]">
+              <div className="flex items-center gap-3 pt-3 mt-3 border-t border-[#F0E5EC] shrink-0">
                 <button
                   type="submit"
                   disabled={isSubmitting}
@@ -901,6 +1261,70 @@ export default function MeasurementsPage({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen Lightbox / Zoom Modal */}
+      {previewImageModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+          onClick={() => setPreviewImageModal(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-white/20 animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 border-b border-neutral-100 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#C00078] bg-pink-50 px-2 py-0.5 rounded-md">
+                  Visual Measurement Diagram
+                </span>
+                <h3 className="text-base sm:text-lg font-extrabold text-[#24212A] mt-0.5">
+                  {previewImageModal.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewImageModal(null)}
+                className="p-2 hover:bg-neutral-100 rounded-full text-neutral-400 hover:text-neutral-900 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-6 bg-neutral-50/50 flex items-center justify-center min-h-[300px]">
+              {previewImageModal.image ? (
+                <img
+                  src={previewImageModal.image}
+                  alt={previewImageModal.title}
+                  className="max-h-[380px] max-w-full object-contain rounded-2xl shadow-sm bg-white p-2 border border-neutral-200"
+                />
+              ) : (
+                <div className="text-center p-8 bg-white rounded-2xl border border-neutral-200 shadow-xs">
+                  <Ruler className="w-16 h-16 text-[#C00078]/60 mx-auto mb-3" />
+                  <p className="text-sm font-bold text-neutral-800">{previewImageModal.title}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-5 bg-white border-t border-neutral-100 space-y-2">
+              <p className="text-xs font-medium text-neutral-700 leading-relaxed">
+                {previewImageModal.instruction}
+              </p>
+              {previewImageModal.tip && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded-xl border border-amber-200/60 font-medium">
+                  <strong>💡 Atelier Tip:</strong> {previewImageModal.tip}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setPreviewImageModal(null)}
+                className="w-full mt-2 py-2.5 bg-[#C00078] hover:bg-[#97005F] text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              >
+                Got It, Continue Measuring
+              </button>
+            </div>
           </div>
         </div>
       )}

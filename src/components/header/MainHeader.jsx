@@ -5,6 +5,8 @@ import {
   ShoppingBag,
   Search,
   X,
+  Sparkles,
+  Store,
 } from 'lucide-react'
 import SearchBar from './SearchBar'
 import UserMenu from './UserMenu'
@@ -34,6 +36,8 @@ export default function MainHeader({
   onOpenProfile,
   onOpenHistory,
   unreadNotificationsCount = null,
+  onOpenDesigners,
+  onOpenShops,
 }) {
   const [showMobileSearch, setShowMobileSearch] = useState(false)
 
@@ -82,7 +86,73 @@ export default function MainHeader({
               )}
             </button>
 
-            {/* Account Profile Popover */}
+            {/* Designers Navigation (Near Wishlist) */}
+            <button
+              type="button"
+              onClick={onOpenDesigners}
+              className="flex flex-col items-center justify-center p-1 sm:p-1.5 text-neutral-700 hover:text-[#C00078] transition-colors relative cursor-pointer group"
+              aria-label="View All Designers"
+            >
+              <Sparkles className="w-5 h-5 group-hover:scale-105 transition-transform text-neutral-700 group-hover:text-[#C00078]" />
+              <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden sm:block group-hover:text-[#C00078] transition-colors">
+                Designers
+              </span>
+            </button>
+
+            {/* Shops Navigation (Near Wishlist) */}
+            <button
+              type="button"
+              onClick={onOpenShops}
+              className="flex flex-col items-center justify-center p-1 sm:p-1.5 text-neutral-700 hover:text-[#C00078] transition-colors relative cursor-pointer group"
+              aria-label="View All Shops"
+            >
+              <Store className="w-5 h-5 group-hover:scale-105 transition-transform text-neutral-700 group-hover:text-[#C00078]" />
+              <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden sm:block group-hover:text-[#C00078] transition-colors">
+                Shops
+              </span>
+            </button>
+
+            {/* 1. Wishlist Icon */}
+            <button
+              type="button"
+              onClick={onOpenWishlist}
+              className="flex flex-col items-center justify-center p-1 sm:p-1.5 text-neutral-700 hover:text-[#C00078] transition-colors relative cursor-pointer group"
+              aria-label="View Wishlist"
+            >
+              <div className="relative">
+                <Heart className="w-5 h-5 group-hover:scale-105 transition-transform text-neutral-700 group-hover:text-[#C00078]" />
+                {wishlistCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 bg-[#C00078] text-white text-[10px] font-semibold rounded-full flex items-center justify-center shadow-xs">
+                    {wishlistCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden sm:block group-hover:text-[#C00078] transition-colors">
+                Wishlist
+              </span>
+            </button>
+
+            {/* 2. Shopping Bag / Cart Icon (SECOND) */}
+            <button
+              type="button"
+              onClick={onOpenCart}
+              className="flex flex-col items-center justify-center p-1 sm:p-1.5 text-neutral-700 hover:text-[#C00078] transition-colors relative cursor-pointer group"
+              aria-label="View Shopping Bag"
+            >
+              <div className="relative">
+                <ShoppingBag className="w-5 h-5 group-hover:scale-105 transition-transform text-neutral-700 group-hover:text-[#C00078]" />
+                {cartCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 bg-[#C00078] text-white text-[10px] font-semibold rounded-full flex items-center justify-center shadow-xs animate-in zoom-in-75">
+                    {cartCount}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden sm:block group-hover:text-[#C00078] transition-colors">
+                Bag
+              </span>
+            </button>
+
+            {/* 3. Account Profile Popover (LAST) */}
             <UserMenu
               currentUser={currentUser}
               onOpenAuthModal={onOpenAuthModal}
@@ -99,46 +169,6 @@ export default function MainHeader({
               onOpenHistory={onOpenHistory}
               unreadNotificationsCount={unreadNotificationsCount}
             />
-
-            {/* Wishlist Icon */}
-            <button
-              type="button"
-              onClick={onOpenWishlist}
-              className="flex flex-col items-center justify-center p-1 sm:p-1.5 text-neutral-700 hover:text-black transition-colors relative cursor-pointer group"
-              aria-label="View Wishlist"
-            >
-              <div className="relative">
-                <Heart className="w-5 h-5 group-hover:scale-105 transition-transform" />
-                {wishlistCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 bg-[#C00078] text-white text-[10px] font-semibold rounded-full flex items-center justify-center shadow-xs">
-                    {wishlistCount}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden lg:block">
-                Wishlist
-              </span>
-            </button>
-
-            {/* Shopping Bag / Cart Icon */}
-            <button
-              type="button"
-              onClick={onOpenCart}
-              className="flex flex-col items-center justify-center p-1 sm:p-1.5 text-neutral-700 hover:text-black transition-colors relative cursor-pointer group"
-              aria-label="View Shopping Bag"
-            >
-              <div className="relative">
-                <ShoppingBag className="w-5 h-5 group-hover:scale-105 transition-transform" />
-                {cartCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 bg-[#C00078] text-white text-[10px] font-semibold rounded-full flex items-center justify-center shadow-xs animate-in zoom-in-75">
-                    {cartCount}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden lg:block">
-                Bag
-              </span>
-            </button>
           </div>
         </div>
 

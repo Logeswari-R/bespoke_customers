@@ -6,9 +6,12 @@ import {
   Smartphone,
   CreditCard,
   CheckCircle2,
+  KeyRound,
 } from 'lucide-react'
+import ResetPasswordModal from '../common/ResetPasswordModal'
 
-export default function SettingsPage({ onBack }) {
+export default function SettingsPage({ currentUser, onBack }) {
+  const [showResetPasswordModal, setShowResetPasswordModal] = useState(false)
   const [notificationsEnabled, setNotificationsEnabled] = useState(() => {
     try {
       const saved = localStorage.getItem('bespoke_notifications')
@@ -203,7 +206,44 @@ export default function SettingsPage({ onBack }) {
             </span>
           </div>
         </div>
+
+        {/* Password & Security Card */}
+        <div className="bg-white rounded-3xl border border-neutral-100 shadow-xs overflow-hidden p-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3.5">
+              <div className="w-9 h-9 rounded-2xl bg-pink-50 flex items-center justify-center text-[#D6007A]">
+                <KeyRound className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-sm font-semibold text-neutral-800 block">
+                  Password & Security
+                </span>
+                <span className="text-[11px] text-neutral-400">
+                  Reset or change your account password
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowResetPasswordModal(true)}
+              className="text-xs font-bold px-3 py-1.5 bg-pink-50 hover:bg-[#D6007A] text-[#D6007A] hover:text-white rounded-xl border border-pink-200 transition-colors cursor-pointer"
+            >
+              Reset Password
+            </button>
+          </div>
+        </div>
       </div>
+
+      {/* Password Reset Modal */}
+      <ResetPasswordModal
+        isOpen={showResetPasswordModal}
+        onClose={() => setShowResetPasswordModal(false)}
+        currentUser={currentUser}
+        onSuccess={() => {
+          setSavedFeedback(true)
+          setTimeout(() => setSavedFeedback(false), 3000)
+        }}
+      />
     </div>
   )
 }

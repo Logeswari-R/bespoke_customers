@@ -20,8 +20,20 @@ import {
   Ruler,
   Plus,
   Tag,
+  Maximize2,
+  ZoomIn,
+  ChevronDown,
+  Info,
 } from 'lucide-react'
-import { getProductDetails, formatImageUrl, getMeasurementsByPrice, getStarColor, isProductActive } from '../../services/api'
+import {
+  getProductDetails,
+  formatImageUrl,
+  getMeasurementsByPrice,
+  getMeasurementSchema,
+  getStarColor,
+  isProductActive,
+} from '../../services/api'
+import { getMeasurementGuide, MEASUREMENT_GUIDES } from './MeasurementsPage'
 import { PageLoadingAnimation } from '../animations'
 import { notifyContentReady } from '../../utils/scrollRestoration'
 import CustomMeasurementsModal from '../common/CustomMeasurementsModal'
@@ -45,6 +57,8 @@ export default function ProductDetailPage({
   cartItems = [],
   onOpenCart,
   onOpenHistory,
+  onSelectShop,
+  onSelectDesigner,
 }) {
   const targetPid = String(productId || initialProduct?.id || initialProduct?.product_id || '').trim()
   const lastTrackedPidRef = useRef(null)
@@ -58,7 +72,8 @@ export default function ProductDetailPage({
 
   const [product, setProduct] = useState(() => (hasFullDetails ? initialProduct : null))
   const [selectedMaterialIdx, setSelectedMaterialIdx] = useState(() => {
-    const targetMatId = initialProduct?.selectedMaterialId || initialProduct?.variant_id || initialProduct?.material_id
+    const searchVariant = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('variant') : null
+    const targetMatId = searchVariant || initialProduct?.selectedMaterialId || initialProduct?.variant_id || initialProduct?.material_id
     const mats = initialProduct?.product_materials || initialProduct?.materials || []
     if (targetMatId && mats.length > 0) {
       const idx = mats.findIndex((m) => String(m.id || m.material_id) === String(targetMatId))
@@ -76,11 +91,13 @@ export default function ProductDetailPage({
   const [isLoading, setIsLoading] = useState(!hasFullDetails)
   const [addedNotice, setAddedNotice] = useState(null)
   const [copiedLink, setCopiedLink] = useState(false)
-  const [pincode, setPincode] = useState('')
-  const [pincodeStatus, setPincodeStatus] = useState(null)
   const [activeTab, setActiveTab] = useState('details')
   const [includeAlteration, setIncludeAlteration] = useState(false)
   const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false)
+  const [sizeGuideTab, setSizeGuideTab] = useState('chart') // 'chart' | 'visual'
+  const [sizeGuideUnit, setSizeGuideUnit] = useState('in') // 'in' | 'cm'
+  const [previewMeasurementModal, setPreviewMeasurementModal] = useState(null)
+  const [genderMeasurementSchema, setGenderMeasurementSchema] = useState([])
   const [previewReviewImage, setPreviewReviewImage] = useState(null)
   const [selectedProductType, setSelectedProductType] = useState('ready_made') // 'ready_made' | 'customizable'
   const [isCustomMeasurementsOpen, setIsCustomMeasurementsOpen] = useState(false)
@@ -88,6 +105,7 @@ export default function ProductDetailPage({
   const [customMeasurementsData, setCustomMeasurementsData] = useState(null)
   const [schemaByPrice, setSchemaByPrice] = useState([])
   const [isLoadingSchema, setIsLoadingSchema] = useState(false)
+  const [showPriceBreakdown, setShowPriceBreakdown] = useState(false)
 
   // Fetch full product details from API
   useEffect(() => {
@@ -117,7 +135,8 @@ export default function ProductDetailPage({
             addRecentlyViewedProduct(data, currentUser?.id)
           }
           const mats = data.product_materials || data.materials || []
-          const targetMatId = initialProduct?.selectedMaterialId || initialProduct?.variant_id || initialProduct?.material_id
+          const searchVariant = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('variant') : null
+          const targetMatId = searchVariant || initialProduct?.selectedMaterialId || initialProduct?.variant_id || initialProduct?.material_id
           let targetIdx = 0
           if (targetMatId && mats.length > 0) {
             const foundIdx = mats.findIndex((m) => String(m.id || m.material_id) === String(targetMatId))
@@ -126,6 +145,15 @@ export default function ProductDetailPage({
             targetIdx = initialProduct.selectedMaterialIdx
           }
           setSelectedMaterialIdx(targetIdx)
+          const activeMat = mats[targetIdx]
+          if (activeMat?.images && activeMat.images.length > 0) {
+            const first = activeMat.images[0]
+            setSelectedImage(formatImageUrl(first.img_path || first.image || first))
+          } else if (activeMat?.main_img_path) {
+            setSelectedImage(formatImageUrl(activeMat.main_img_path))
+          } else {
+            setSelectedImage(null)
+          }
           setSelectedAddons([])
           setSelectedPriceId(null)
           if (data.sizes && data.sizes.length > 0) {
@@ -224,8 +252,13 @@ export default function ProductDetailPage({
   useEffect(() => {
     if (currentMaterial && fabricsList.length > 0) {
       const fIdx = fabricsList.findIndex(fab => 
+        (fab.colours && fab.colours.some(c => String(c.id) === String(currentMaterial.id))) ||
         (currentMaterial.product_fabric_id && Number(fab.id) === Number(currentMaterial.product_fabric_id)) ||
-        (currentMaterial.name && fab.fabric_name && currentMaterial.name.trim().toLowerCase() === fab.fabric_name.trim().toLowerCase())
+        (currentMaterial.name && fab.fabric_name && (
+          currentMaterial.name.trim().toLowerCase() === fab.fabric_name.trim().toLowerCase() ||
+          currentMaterial.name.toLowerCase().startsWith(fab.fabric_name.toLowerCase()) ||
+          currentMaterial.name.toLowerCase().includes(fab.fabric_name.toLowerCase())
+        ))
       )
       if (fIdx !== -1 && fIdx !== selectedFabricIdx) {
         setSelectedFabricIdx(fIdx)
@@ -245,7 +278,7 @@ export default function ProductDetailPage({
       }
     }
 
-    // 1. Current material images
+    // 1. Current material images (exclusive to this selected variant/material)
     if (currentMaterial?.images && Array.isArray(currentMaterial.images)) {
       currentMaterial.images.forEach((imgObj) => {
         pushImg(imgObj.img_path || imgObj.image || imgObj.url || imgObj)
@@ -253,13 +286,15 @@ export default function ProductDetailPage({
     }
     if (currentMaterial?.main_img_path) pushImg(currentMaterial.main_img_path)
 
-    // 2. Product lowest price main image or main_image
-    if (product?.lowest_price_main_image) pushImg(product.lowest_price_main_image)
-    if (product?.main_image) pushImg(product.main_image)
-    if (product?.images && Array.isArray(product.images)) {
-      product.images.forEach((imgObj) => {
-        pushImg(imgObj.img_path || imgObj.image || imgObj)
-      })
+    // 2. Fallback to product-level images ONLY if this material has NO images of its own
+    if (list.length === 0) {
+      if (product?.lowest_price_main_image) pushImg(product.lowest_price_main_image)
+      if (product?.main_image) pushImg(product.main_image)
+      if (product?.images && Array.isArray(product.images)) {
+        product.images.forEach((imgObj) => {
+          pushImg(imgObj.img_path || imgObj.image || imgObj)
+        })
+      }
     }
 
     if (list.length === 0) {
@@ -504,6 +539,178 @@ export default function ProductDetailPage({
     return []
   }, [product?.measurements_table, schemaByPrice, activeSizeObj?.size])
 
+  // Fetch gender-specific measurement schema for guide diagrams
+  useEffect(() => {
+    let cancelled = false
+    const rawGender = String(product?.gender || 'female').toUpperCase()
+    const genderKey =
+      rawGender.includes('MALE') && !rawGender.includes('FE')
+        ? 'MALE'
+        : rawGender.includes('KID')
+        ? 'KIDS'
+        : 'FEMALE'
+    getMeasurementSchema(genderKey)
+      .then((res) => {
+        if (!cancelled && res?.status && Array.isArray(res.data)) {
+          setGenderMeasurementSchema(res.data)
+        }
+      })
+      .catch((err) => console.warn('Failed to load gender measurement schema:', err))
+    return () => {
+      cancelled = true
+    }
+  }, [product?.gender])
+
+  // Unit formatting helper for size guide values
+  const formatSizeValue = (val, unit = sizeGuideUnit) => {
+    if (val === undefined || val === null || val === '') return '-'
+    const str = String(val).trim()
+    if (unit === 'in') return str
+    return str.replace(/(\d+(?:\.\d+)?)\s*(?:in|inches|")?/gi, (match, p1) => {
+      const num = parseFloat(p1)
+      if (isNaN(num)) return match
+      return `${Math.round(num * 2.54)} cm`
+    })
+  }
+
+  // Resolve diagram image and guidelines for any measurement point
+  const resolveGuidePoint = (name, fallbackImg = null) => {
+    const rawName = String(name || '').trim()
+    const norm = rawName.toLowerCase()
+
+    // Look up in loaded gender schema: exact match first, avoiding sleeve length for general length
+    let match = genderMeasurementSchema.find((s) => {
+      const sName = String(s.name || s.measurment_name || '').toLowerCase()
+      return sName === norm
+    })
+    if (!match) {
+      match = genderMeasurementSchema.find((s) => {
+        const sName = String(s.name || s.measurment_name || '').toLowerCase()
+        if (norm === 'length' && (sName.includes('sleeve') || sName.includes('arm'))) return false
+        return sName.includes(norm) || norm.includes(sName)
+      })
+    }
+    const schemaImg =
+      match?.img_path || match?.image
+        ? formatImageUrl(match.img_path || match.image)
+        : null
+
+    // Determine gender defaults
+    const isMale =
+      String(product?.gender || '').toLowerCase().includes('male') &&
+      !String(product?.gender || '').toLowerCase().includes('female')
+    const isKids = String(product?.gender || '').toLowerCase().includes('kid')
+
+    let defaultImg = null
+    if (norm.includes('bust') || norm.includes('chest')) {
+      defaultImg = isMale
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/cde64e8f-55e1-4605-bf48-5fcbab40648e.webp'
+        : isKids
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/chest.png'
+        : 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/f8d142c8-bf8f-4f97-a6e3-bb5a1eda1671.webp'
+    } else if (norm.includes('waist')) {
+      defaultImg = isMale
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/52c15bc6-0c4d-4f28-b110-c52c87afa5e7.webp'
+        : isKids
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/waist.png'
+        : 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/6b339882-61ee-4bf3-b173-f9529971bdd5.webp'
+    } else if (norm.includes('sleeve')) {
+      defaultImg = isMale
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/757ae5e4-9b0f-42ac-9f23-8d837aa6cb04.webp'
+        : isKids
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/sleeve.png'
+        : 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/fcfaa701-a36b-4b07-b4d5-deb0da2d2b39.webp'
+    } else if (norm.includes('length') || norm.includes('height')) {
+      defaultImg = isMale
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/c6d758f1-feda-41f1-8b1e-7f21bb6a0646.webp'
+        : isKids
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/height.png'
+        : 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/7dc0fbdc-6b45-4737-820c-bc243ee0b464.webp'
+    } else if (norm.includes('hip') || norm.includes('seat')) {
+      defaultImg = isMale
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/0PogfnK1TYBhkrhac5w7XkII1yJBY6cnRDNEQg17.png'
+        : isKids
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/hip.png'
+        : 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/65921fc1-9574-4dd1-b24f-bb9523049eae.webp'
+    } else if (norm.includes('shoulder')) {
+      defaultImg = isMale
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/39b1293f-398a-4451-b998-51f7c5d04c4f.webp'
+        : isKids
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/shoulder.png'
+        : 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/75fae8d7-6ab6-4847-a3f1-c66ce265c032.webp'
+    } else if (norm.includes('sleeve')) {
+      defaultImg = isMale
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/757ae5e4-9b0f-42ac-9f23-8d837aa6cb04.webp'
+        : isKids
+        ? 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/sleeve.png'
+        : 'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/fcfaa701-a36b-4b07-b4d5-deb0da2d2b39.webp'
+    } else if (norm.includes('neck')) {
+      defaultImg =
+        'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/9cef078c-3960-4b63-87f1-8099e9bd3158.webp'
+    } else if (norm.includes('inseam')) {
+      defaultImg =
+        'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/e8be4d5c-3164-4ff4-92f7-8a42747ba331.webp'
+    } else if (norm.includes('outseam')) {
+      defaultImg =
+        'https://bespoke-2026.s3.ap-south-1.amazonaws.com/measurements/892e0bbc-8e40-4138-a16f-f75cbdca343d.webp'
+    }
+
+    const resolvedImage = fallbackImg || schemaImg || defaultImg
+    let guideInfo = getMeasurementGuide(rawName)
+    if (norm === 'length' || norm === 'garment length') {
+      guideInfo = {
+        title: 'Garment Length',
+        instruction:
+          'Measure straight down from the highest point of your shoulder seam over the bust apex to your desired hemline.',
+        tip:
+          'Wear the shoes or heels you intend to style with this garment for the most accurate drape.',
+      }
+    }
+    return {
+      name: rawName,
+      title:
+        (norm === 'length' || norm === 'garment length'
+          ? 'Garment Length'
+          : guideInfo?.title) || rawName,
+      image: resolvedImage,
+      instruction:
+        guideInfo?.instruction ||
+        'Measure snugly around the body point using a soft measuring tape without pulling tight.',
+      tip:
+        guideInfo?.tip ||
+        'Stand relaxed in a natural posture for the most comfortable tailoring fit.',
+    }
+  }
+
+  // Visual points list for the product
+  const visualMeasurementPoints = useMemo(() => {
+    if (product?.measurements_table && product.measurements_table.length > 0) {
+      return product.measurements_table.map((m) =>
+        resolveGuidePoint(m.measurement_name, formatImageUrl(m.measurement_image))
+      )
+    }
+    if (unifiedMeasurementTable && unifiedMeasurementTable.length > 0) {
+      return unifiedMeasurementTable.map((m) =>
+        resolveGuidePoint(m.name, m.image)
+      )
+    }
+
+    const isMale =
+      String(product?.gender || '').toLowerCase().includes('male') &&
+      !String(product?.gender || '').toLowerCase().includes('female')
+    return [
+      resolveGuidePoint(isMale ? 'Chest' : 'Bust / Chest'),
+      resolveGuidePoint('Waist'),
+      resolveGuidePoint('Length'),
+      resolveGuidePoint('Hip'),
+    ]
+  }, [
+    product?.measurements_table,
+    unifiedMeasurementTable,
+    genderMeasurementSchema,
+    product?.gender,
+  ])
+
   // Extract specifications directly from product_info table (details_name and details_value)
   const productInfoItems = useMemo(() => {
     const raw =
@@ -572,6 +779,21 @@ export default function ProductDetailPage({
     if (newMat?.images && newMat.images.length > 0) {
       const first = newMat.images[0]
       setSelectedImage(formatImageUrl(first.img_path || first.image || first))
+    } else if (newMat?.main_img_path) {
+      setSelectedImage(formatImageUrl(newMat.main_img_path))
+    } else {
+      setSelectedImage(null)
+    }
+
+    // Keep browser URL search param in sync with selected variant
+    if (newMat?.id && typeof window !== 'undefined' && window.history?.replaceState) {
+      try {
+        const currentUrl = new URL(window.location.href)
+        currentUrl.searchParams.set('variant', String(newMat.id))
+        window.history.replaceState(window.history.state, '', currentUrl.pathname + currentUrl.search)
+      } catch {
+        // Fallback safely if URL construction fails
+      }
     }
   }
 
@@ -597,22 +819,6 @@ export default function ProductDetailPage({
     const currIdx = galleryImages.indexOf(displayImage)
     const prevIdx = (currIdx - 1 + galleryImages.length) % galleryImages.length
     setSelectedImage(galleryImages[prevIdx])
-  }
-
-  // Pincode validation helper
-  const handleCheckPincode = (e) => {
-    e.preventDefault()
-    if (pincode.trim().length === 6 && /^\d+$/.test(pincode.trim())) {
-      setPincodeStatus({
-        valid: true,
-        message: 'Delivery available in 2 - 3 business days! Express courier & Doorstep alterations active.',
-      })
-    } else {
-      setPincodeStatus({
-        valid: false,
-        message: 'Please enter a valid 6-digit Indian PIN code.',
-      })
-    }
   }
 
   // Handle Share link
@@ -686,12 +892,12 @@ export default function ProductDetailPage({
   // Structured fields from API
   const title = product.product_name || product.name || product.title || 'Bespoke Item'
   const brand =
-    product.vendor?.shop_name ||
     product.shop_name ||
+    product.vendor?.shop_name ||
     product.vendor_name ||
     product.vendor?.seller_name ||
     product.vendor?.brand_business_name ||
-    'Bespoke Atelier'
+    (product.vendor_id ? `Shop #${product.vendor_id}` : '')
   const categoryName = product.category?.name || product.category_name || 'Traditional'
   const subcategoryName = product.subcategory?.name || product.subcategory_name || ''
   const gender = product.gender || ''
@@ -711,6 +917,31 @@ export default function ProductDetailPage({
   )
   const isAlter = Boolean(product.is_alter)
   const isWishlisted = wishlistIds.map(Number).includes(Number(product.id))
+
+  const handleVendorClick = () => {
+    const rawVendorId = product?.vendor?.id || product?.vendor_id || product?.shop_id || null
+    const vendorName = product?.vendor?.shop_name || brand || 'Boutique'
+    if (!rawVendorId && !vendorName) return
+
+    const vendorPayload = {
+      id: rawVendorId,
+      shop_id: rawVendorId,
+      shop_name: vendorName,
+      title: vendorName,
+      seller_name: product?.vendor?.seller_name || null,
+      brand_logo: product?.vendor?.img_path ? formatImageUrl(product.vendor.img_path) : null,
+      background_image: product?.vendor?.img_path ? formatImageUrl(product.vendor.img_path) : null,
+    }
+
+    if (onSelectShop) {
+      onSelectShop(vendorPayload)
+    } else if (onSelectDesigner && (!rawVendorId || String(rawVendorId).startsWith('des_'))) {
+      onSelectDesigner(vendorPayload)
+    } else if (rawVendorId) {
+      window.history.pushState({ type: 'shop', data: vendorPayload }, '', `/shop/${rawVendorId}`)
+      window.dispatchEvent(new PopStateEvent('popstate', { state: { type: 'shop', data: vendorPayload } }))
+    }
+  }
 
   const handleAdd = () => {
     const isChosenCustomizable = activeProductType === 'customizable'
@@ -977,20 +1208,15 @@ export default function ProductDetailPage({
             {/* Brand & Title */}
             <div className="border-b border-[#F0E5EC] pb-5">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-semibold text-[#C00078] flex items-center gap-1.5 tracking-normal">
-                  <span>{brand}</span>
+                <button
+                  type="button"
+                  onClick={handleVendorClick}
+                  className="text-[12px] font-semibold text-[#C00078] flex items-center gap-1.5 tracking-normal hover:underline cursor-pointer group"
+                  title={`View more from ${brand}`}
+                >
+                  <span className="group-hover:text-[#A80069] transition-colors">{brand}</span>
                   <CheckCircle2 className="w-3.5 h-3.5 text-blue-500 fill-blue-50" />
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] bg-neutral-100/90 text-[#77717C] font-mono font-medium px-2.5 py-0.5 rounded-full border border-[#F0E5EC]">
-                    Product #{productId || product.id}
-                  </span>
-                  {product.hsn_code && (
-                    <span className="text-[10px] text-neutral-400 font-mono hidden sm:inline">
-                      HSN: {product.hsn_code}
-                    </span>
-                  )}
-                </div>
+                </button>
               </div>
 
               <h1 className="text-[24px] sm:text-[28px] font-semibold text-[#24212A] mt-2 tracking-normal leading-snug">
@@ -1004,13 +1230,13 @@ export default function ProductDetailPage({
               {/* Pricing Display */}
               <div className="mt-4 flex items-baseline gap-3 flex-wrap">
                 <span className="text-2xl sm:text-[28px] font-bold text-[#24212A] tabular-nums tracking-normal">
-                  ₹{finalUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ₹{Math.round(finalUnitPrice).toLocaleString('en-IN')}
                 </span>
 
                 {Number(finalOriginalUnitPrice) > Number(finalUnitPrice) ? (
                   <>
                     <span className="text-[14px] sm:text-[15px] text-[#77717C] line-through font-normal tabular-nums">
-                      ₹{finalOriginalUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      ₹{Math.round(finalOriginalUnitPrice).toLocaleString('en-IN')}
                     </span>
                     <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FFF5FA] text-[#C00078] border border-[#F0E5EC] tracking-normal">
                       {discountPercent}% OFF
@@ -1022,6 +1248,56 @@ export default function ProductDetailPage({
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>Inclusive of all taxes • Doorstep Tailoring & Delivery Included</span>
               </p>
+
+              {/* Price Breakdown (What this price includes) */}
+              {(() => {
+                const breakdown = activeSizeObj?.rawPriceObj?.price_breakdown || product?.price_breakdown;
+                if (!breakdown) return null;
+                return (
+                  <div className="mt-3 rounded-2xl bg-[#FCFAFB] border border-[#F2E8EF] p-3 text-left">
+                    <button
+                      type="button"
+                      onClick={() => setShowPriceBreakdown(!showPriceBreakdown)}
+                      className="w-full flex items-center justify-between text-xs font-semibold text-neutral-700 hover:text-neutral-900 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Info className="w-3.5 h-3.5 text-[#C00078]" />
+                        <span>Price Breakdown (What this price includes)</span>
+                      </span>
+                      <ChevronDown className={`w-3.5 h-3.5 text-neutral-400 transition-transform duration-200 ${showPriceBreakdown ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {showPriceBreakdown && (
+                      <div className="mt-2.5 pt-2.5 border-t border-[#F2E8EF] space-y-1.5 text-[11px] text-neutral-600">
+                        <div className="flex justify-between">
+                          <span>Product Discount Price:</span>
+                          <span className="font-semibold text-neutral-900">₹{Math.round(Number(breakdown.product_discount_price))}</span>
+                        </div>
+                        {Number(breakdown.vendor_gst_amount) > 0 ? (
+                          <div className="flex justify-between">
+                            <span>GST for Vendor ({breakdown.vendor_gst_percent}%):</span>
+                            <span className="font-semibold text-neutral-900">₹{Math.round(Number(breakdown.vendor_gst_amount))}</span>
+                          </div>
+                        ) : null}
+                        <div className="flex justify-between">
+                          <span>Bespoke Commission ({breakdown.commission_percent}%):</span>
+                          <span className="font-semibold text-neutral-900">₹{Math.round(Number(breakdown.commission_amount))}</span>
+                        </div>
+                        {Number(breakdown.customer_gst_amount) > 0 ? (
+                          <div className="flex justify-between">
+                            <span>GST for Customer ({breakdown.customer_gst_percent}% on ₹{Math.round(Number(breakdown.customer_gst_base ?? breakdown.total_before_customer_gst ?? (Number(breakdown.product_discount_price) + Number(breakdown.vendor_gst_amount) + Number(breakdown.commission_amount))))}):</span>
+                            <span className="font-semibold text-neutral-900">₹{Math.round(Number(breakdown.customer_gst_amount))}</span>
+                          </div>
+                        ) : null}
+                        <div className="flex justify-between pt-1.5 border-t border-[#F2E8EF] font-bold text-xs text-neutral-900">
+                          <span>Total Product Price:</span>
+                          <span className="text-[#C00078]">₹{Math.round(Number(breakdown.total_price))}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Material & Color Variants (from product_materials) */}
@@ -1046,9 +1322,18 @@ export default function ProductDetailPage({
                           type="button"
                           onClick={() => {
                             setSelectedFabricIdx(fIdx);
-                            const firstCol = fab.colours?.[0];
+                            const firstCol = fab.colours?.[0] || fab.materials?.[0];
                             if (firstCol) {
                               const mIdx = materials.findIndex(m => String(m.id) === String(firstCol.id));
+                              if (mIdx !== -1) handleSelectMaterial(mIdx);
+                            } else {
+                              const mIdx = materials.findIndex(m =>
+                                (m.product_fabric_id && Number(m.product_fabric_id) === Number(fab.id)) ||
+                                (m.name && fab.fabric_name && (
+                                  m.name.trim().toLowerCase() === fab.fabric_name.trim().toLowerCase() ||
+                                  m.name.toLowerCase().includes(fab.fabric_name.toLowerCase())
+                                ))
+                              );
                               if (mIdx !== -1) handleSelectMaterial(mIdx);
                             }
                           }}
@@ -1099,8 +1384,10 @@ export default function ProductDetailPage({
                         const isSelected = selectedMaterialIdx === effectiveIdx;
                         const previewImg =
                           mat.images?.[0]?.img_path ||
+                          mat.images?.[0]?.image ||
+                          (typeof mat.images?.[0] === 'string' ? mat.images[0] : null) ||
                           mat.main_img_path ||
-                          product.lowest_price_main_image;
+                          null;
                         const pricePreview =
                           mat.prices?.ready_made_products?.[0]?.discount_price ||
                           mat.prices?.customizable_products?.[0]?.discount_price ||
@@ -1145,7 +1432,7 @@ export default function ProductDetailPage({
                               )}
                               {pricePreview && (
                                 <p className="text-[11px] font-extrabold text-theme-primary mt-0.5">
-                                  ₹{parseFloat(pricePreview).toFixed(2)}
+                                  ₹{Math.round(parseFloat(pricePreview))}
                                 </p>
                               )}
                               <p className="text-[10px] text-neutral-400">
@@ -1182,8 +1469,10 @@ export default function ProductDetailPage({
                     const isSelected = selectedMaterialIdx === idx
                     const previewImg =
                       mat.images?.[0]?.img_path ||
+                      mat.images?.[0]?.image ||
+                      (typeof mat.images?.[0] === 'string' ? mat.images[0] : null) ||
                       mat.main_img_path ||
-                      product.lowest_price_main_image
+                      null
                     const pricePreview =
                       mat.prices?.ready_made_products?.[0]?.discount_price ||
                       mat.prices?.customizable_products?.[0]?.discount_price
@@ -1224,7 +1513,7 @@ export default function ProductDetailPage({
                           )}
                           {pricePreview && (
                             <p className="text-[11px] font-extrabold text-theme-primary mt-0.5">
-                              ₹{parseFloat(pricePreview).toFixed(2)}
+                              ₹{Math.round(parseFloat(pricePreview))}
                             </p>
                           )}
                           <p className="text-[10px] text-neutral-400">
@@ -1464,7 +1753,7 @@ export default function ProductDetailPage({
                             isSelected ? 'text-white/90' : 'text-neutral-500'
                           }`}
                         >
-                          ₹{sizeObj.discountPrice % 1 === 0 ? sizeObj.discountPrice.toFixed(0) : sizeObj.discountPrice.toFixed(2)}
+                          ₹{Math.round(sizeObj.discountPrice)}
                         </span>
                       )}
                     </button>
@@ -1618,7 +1907,7 @@ export default function ProductDetailPage({
                     className="flex-1 h-12 px-6 bg-[#C00078] hover:bg-[#A80069] active:bg-[#97005F] text-white text-[13px] sm:text-[14px] font-semibold tracking-normal rounded-[9px] transition-colors duration-150 ease-out border-0 shadow-none flex items-center justify-center gap-2 cursor-pointer outline-none tabular-nums"
                   >
                     <ShoppingBag className="w-4 h-4 text-white stroke-[2]" />
-                    <span>Add to Bag • ₹{(finalUnitPrice * quantity).toFixed(2)}</span>
+                    <span>Add to Bag • ₹{Math.round(finalUnitPrice * quantity).toLocaleString('en-IN')}</span>
                   </button>
                 )}
               </div>
@@ -1627,12 +1916,8 @@ export default function ProductDetailPage({
               <button
                 type="button"
                 onClick={() => {
-                  if (isInCart) {
-                    if (onOpenCheckout) onOpenCheckout()
-                    return
-                  }
-
                   const itemData = {
+                    ...product,
                     id: product.id,
                     productId: product.id,
                     price_id: activeSizeObj?.id || activeSizeObj?.price_id || null,
@@ -1657,6 +1942,10 @@ export default function ProductDetailPage({
                     measurements: activeProductType === 'customizable' && customMeasurementsData?.measurements ? customMeasurementsData.measurements : [],
                     custom_measurements: activeProductType === 'customizable' && customMeasurementsData?.measurements ? customMeasurementsData.measurements : null,
                     measurement_summary: activeProductType === 'customizable' && customMeasurementsData?.summaryText ? customMeasurementsData.summaryText : null,
+                    gst_id: activeSizeObj?.gst_id || product.gst_id || null,
+                    gst_name: activeSizeObj?.gst_name || product.gst_name || null,
+                    gst_rate: activeSizeObj?.gst_rate || product.gst_rate || null,
+                    gst_percentage: activeSizeObj?.gst_percentage !== undefined ? Number(activeSizeObj.gst_percentage) : (Number(product.gst_percentage) || 0),
                   }
 
                   if (!currentUser) {
@@ -1677,6 +1966,7 @@ export default function ProductDetailPage({
                           addons: selectedAddons,
                           alteration: includeAlteration,
                           product: itemData,
+                          directItem: itemData,
                           pageUrl: window.location.href,
                         },
                       })
@@ -1691,8 +1981,8 @@ export default function ProductDetailPage({
                     return
                   }
 
-                  handleAdd()
-                  if (onOpenCheckout) onOpenCheckout()
+                  // Straight to checkout, do NOT add to bag!
+                  if (onOpenCheckout) onOpenCheckout([itemData])
                 }}
                 className="w-full h-12 px-6 bg-[#24212A] hover:bg-[#111111] active:bg-[#000000] text-white text-[13px] sm:text-[14px] font-semibold tracking-normal rounded-[9px] transition-colors duration-150 ease-out border-0 shadow-none flex items-center justify-center gap-2 cursor-pointer outline-none"
               >
@@ -1701,71 +1991,17 @@ export default function ProductDetailPage({
               </button>
             </div>
 
-            {/* Pincode & Delivery Checker */}
-            <div className="border border-neutral-200/90 rounded-2xl p-4 bg-neutral-50/50">
-              <div className="flex items-center gap-2 text-xs font-bold text-neutral-900 mb-2">
-                <Truck className="w-4 h-4 text-theme-primary" />
-                <span>Delivery Options & Pincode Check</span>
-              </div>
-
-              <form onSubmit={handleCheckPincode} className="flex gap-2">
-                <div className="relative flex-1">
-                  <MapPin className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={pincode}
-                    onChange={(e) => setPincode(e.target.value)}
-                    placeholder="Enter 6-digit Pincode"
-                    maxLength={6}
-                    className="w-full pl-9 pr-3 py-2 bg-white border border-neutral-300 rounded-xl text-xs text-neutral-800 placeholder-neutral-400 focus:outline-none focus:border-[var(--theme-primary)]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-neutral-900 text-white rounded-xl text-xs font-bold hover:bg-black transition-colors cursor-pointer"
-                >
-                  Check
-                </button>
-              </form>
-
-              {pincodeStatus && (
-                <p
-                  className={`mt-2 text-xs font-medium leading-relaxed ${
-                    pincodeStatus.valid ? 'text-emerald-700' : 'text-rose-600'
-                  }`}
-                >
-                  {pincodeStatus.message}
-                </p>
-              )}
-
-              <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-neutral-600">
-                <span className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  100% Authentic Atelier
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <RotateCcw className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  Easy 7 Days Return
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <Truck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  Express Free Delivery
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  Secure Checkout
-                </span>
-              </div>
-            </div>
-
             {/* Vendor / Boutique Card */}
-            {product.vendor && (
-              <div className="border border-neutral-200/90 rounded-2xl p-4 bg-white flex items-center justify-between">
+            {(product.vendor || brand) && (
+              <div
+                onClick={handleVendorClick}
+                className="border border-neutral-200/90 hover:border-[#C00078] rounded-2xl p-4 bg-white flex items-center justify-between cursor-pointer transition-all hover:shadow-md group"
+              >
                 <div className="flex items-center gap-3">
-                  {product.vendor.img_path ? (
+                  {product.vendor?.img_path ? (
                     <img
                       src={formatImageUrl(product.vendor.img_path)}
-                      alt={product.vendor.shop_name}
+                      alt={product.vendor.shop_name || brand}
                       className="w-12 h-12 rounded-xl object-cover border border-neutral-200"
                     />
                   ) : (
@@ -1774,8 +2010,9 @@ export default function ProductDetailPage({
                     </div>
                   )}
                   <div>
-                    <h4 className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5">
-                      <span>Sold by: {product.vendor.shop_name || brand}</span>
+                    <h4 className="text-xs font-extrabold text-neutral-900 flex items-center gap-1.5 group-hover:text-[#C00078] transition-colors">
+                      <span>Sold by: {product.vendor?.shop_name || brand}</span>
+                      <ChevronRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-[#C00078] group-hover:translate-x-0.5 transition-all" />
                     </h4>
                     <p className="text-[11px] text-neutral-500">
                       Verified Bespoke Designer Atelier
@@ -2148,110 +2385,462 @@ export default function ProductDetailPage({
       {/* Size Guide & Measurements Modal */}
       {isSizeGuideOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in"
           role="dialog"
           aria-modal="true"
+          onClick={() => setIsSizeGuideOpen(false)}
         >
-          <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] overflow-y-auto shadow-2xl border border-neutral-200 p-6 sm:p-8 animate-in zoom-in-95">
-            <div className="flex items-center justify-between pb-4 border-b border-neutral-100">
-              <div className="flex items-center gap-2">
-                <Ruler className="w-5 h-5 text-theme-primary" />
-                <h3 className="text-base font-extrabold text-neutral-900">
-                  Size & Measurement Guide
-                </h3>
+          <div
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-neutral-200 p-5 sm:p-7 animate-in zoom-in-95 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-[#C00078]/10 border border-[#C00078]/20 flex items-center justify-center text-[#C00078] shrink-0">
+                  <Ruler className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-neutral-900 tracking-tight flex items-center gap-2">
+                    <span>Size & Measurement Guide</span>
+                    {product?.gender && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 capitalize">
+                        {product.gender}
+                      </span>
+                    )}
+                  </h3>
+                  <p className="text-[11px] sm:text-xs text-neutral-500">
+                    Find your perfect tailored fit and understand how each measurement is taken.
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsSizeGuideOpen(false)}
-                className="p-1.5 text-neutral-400 hover:text-black rounded-full hover:bg-neutral-100 cursor-pointer"
+                className="p-2 text-neutral-400 hover:text-neutral-900 rounded-full hover:bg-neutral-100 transition-colors cursor-pointer"
+                title="Close Guide"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="py-4">
-              {product.measurements_table && product.measurements_table.length > 0 ? (
-                <div className="space-y-6">
-                  <p className="text-xs text-neutral-600">
-                    Below are the exact garment measurements from our bespoke tailor specifications.
-                  </p>
+            {/* Overall Size Chart / Guide Banner Image (if provided on product) */}
+            {product?.measurement_guide_image && (
+              <div className="rounded-2xl border border-pink-100 overflow-hidden bg-pink-50/40 p-2 relative group">
+                <img
+                  src={formatImageUrl(product.measurement_guide_image)}
+                  alt="Measurement Guide Banner"
+                  className="w-full max-h-48 object-contain rounded-xl cursor-zoom-in"
+                  onClick={() =>
+                    setPreviewMeasurementModal({
+                      title: 'Garment Sizing Diagram',
+                      image: formatImageUrl(product.measurement_guide_image),
+                      instruction: 'Official manufacturer sizing diagram for this silhouette.',
+                      tip: 'Compare your body measurements with the chart to pick the best size.',
+                    })
+                  }
+                />
+              </div>
+            )}
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-neutral-100/80 text-neutral-800 font-bold border-b border-neutral-200">
-                          <th className="p-3">Measurement</th>
-                          {product.sizes && product.sizes.map((s) => (
-                            <th key={s} className="p-3 text-center">{s}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-neutral-100">
-                        {product.measurements_table.map((m) => (
-                          <tr key={m.measurement_id} className="hover:bg-neutral-50/60">
-                            <td className="p-3 font-semibold text-neutral-900 flex items-center gap-2">
-                              {m.measurement_image && (
-                                <img
-                                  src={m.measurement_image}
-                                  alt={m.measurement_name}
-                                  className="w-7 h-7 rounded object-cover border border-neutral-200 shrink-0"
-                                />
-                              )}
-                              <span>{m.measurement_name}</span>
-                            </td>
-                            {product.sizes && product.sizes.map((s) => (
-                              <td key={s} className="p-3 text-center font-mono text-neutral-700">
-                                {m.values?.[s] !== undefined ? `${m.values[s]}"` : '-'}
-                              </td>
-                            ))}
+            {/* Navigation Tabs and Unit Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 pb-3">
+              <div className="flex items-center gap-1.5 p-1 bg-neutral-100/90 rounded-2xl">
+                <button
+                  type="button"
+                  onClick={() => setSizeGuideTab('chart')}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    sizeGuideTab === 'chart'
+                      ? 'bg-white text-neutral-900 shadow-2xs font-extrabold'
+                      : 'text-neutral-500 hover:text-neutral-800'
+                  }`}
+                >
+                  Size Chart & Diagrams
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSizeGuideTab('visual')}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    sizeGuideTab === 'visual'
+                      ? 'bg-white text-neutral-900 shadow-2xs font-extrabold'
+                      : 'text-neutral-500 hover:text-neutral-800'
+                  }`}
+                >
+                  Visual How-To Guide
+                </button>
+              </div>
+
+              {/* Units Switcher */}
+              <div className="flex items-center gap-1.5 bg-neutral-50 px-2.5 py-1 rounded-xl border border-neutral-200/80">
+                <span className="text-[11px] font-semibold text-neutral-500">Unit:</span>
+                <button
+                  type="button"
+                  onClick={() => setSizeGuideUnit('in')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    sizeGuideUnit === 'in'
+                      ? 'bg-neutral-900 text-white shadow-2xs'
+                      : 'text-neutral-600 hover:text-neutral-900'
+                  }`}
+                >
+                  Inches (in)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSizeGuideUnit('cm')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    sizeGuideUnit === 'cm'
+                      ? 'bg-neutral-900 text-white shadow-2xs'
+                      : 'text-neutral-600 hover:text-neutral-900'
+                  }`}
+                >
+                  CM (cm)
+                </button>
+              </div>
+            </div>
+
+            {/* TAB CONTENT */}
+            {sizeGuideTab === 'chart' ? (
+              <div className="space-y-6">
+                {product.measurements_table && product.measurements_table.length > 0 ? (
+                  <div className="space-y-3">
+                    <p className="text-xs text-neutral-600">
+                      Exact garment measurements from bespoke tailor specifications. Click on any diagram picture to zoom in.
+                    </p>
+                    <div className="overflow-x-auto rounded-2xl border border-neutral-200/90 shadow-2xs">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-neutral-100/90 text-neutral-800 font-bold border-b border-neutral-200">
+                            <th className="p-3">Measurement Point</th>
+                            {product.sizes &&
+                              product.sizes.map((s) => (
+                                <th key={s} className="p-3 text-center">
+                                  {s}
+                                </th>
+                              ))}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-100">
+                          {product.measurements_table.map((m) => {
+                            const guidePoint = resolveGuidePoint(
+                              m.measurement_name,
+                              formatImageUrl(m.measurement_image)
+                            )
+                            return (
+                              <tr key={m.measurement_id} className="hover:bg-pink-50/20 transition-colors">
+                                <td className="p-3 font-semibold text-neutral-900 flex items-center gap-3">
+                                  {guidePoint.image && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewMeasurementModal(guidePoint)}
+                                      className="relative group w-11 h-11 rounded-xl bg-white border border-neutral-200 overflow-hidden shrink-0 p-0.5 hover:ring-2 hover:ring-[#C00078] transition-all cursor-pointer shadow-2xs flex items-center justify-center"
+                                      title="Click to view full diagram"
+                                    >
+                                      <img
+                                        src={guidePoint.image}
+                                        alt={guidePoint.title}
+                                        className="w-full h-full object-contain group-hover:scale-110 transition-transform"
+                                      />
+                                      <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                        <Maximize2 className="w-3.5 h-3.5" />
+                                      </div>
+                                    </button>
+                                  )}
+                                  <div>
+                                    <div className="font-bold text-neutral-900">{guidePoint.title}</div>
+                                    <div className="text-[10px] text-neutral-400 line-clamp-1">{guidePoint.instruction}</div>
+                                  </div>
+                                </td>
+                                {product.sizes &&
+                                  product.sizes.map((s) => (
+                                    <td key={s} className="p-3 text-center font-mono text-neutral-700 font-medium">
+                                      {formatSizeValue(m.values?.[s])}
+                                    </td>
+                                  ))}
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <p className="text-xs text-neutral-600">
+                      Standard garment size conversions in {sizeGuideUnit === 'cm' ? 'centimeters (cm)' : 'inches (in)'}. Click any measurement picture for detailed instructions.
+                    </p>
+                    <div className="overflow-x-auto rounded-2xl border border-neutral-200/90 shadow-2xs">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-neutral-100/90 text-neutral-800 font-bold border-b border-neutral-200">
+                            <th className="p-3">Size</th>
+                            <th className="p-3">
+                              <div className="flex items-center gap-2">
+                                {visualMeasurementPoints[0]?.image && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewMeasurementModal(visualMeasurementPoints[0])}
+                                    className="w-8 h-8 rounded-lg bg-white border border-neutral-200 overflow-hidden p-0.5 hover:ring-2 hover:ring-[#C00078] transition-all cursor-pointer shrink-0"
+                                    title="Click to view Bust / Chest diagram"
+                                  >
+                                    <img
+                                      src={visualMeasurementPoints[0].image}
+                                      alt="Bust / Chest"
+                                      className="w-full h-full object-contain"
+                                    />
+                                  </button>
+                                )}
+                                <span>Bust / Chest</span>
+                              </div>
+                            </th>
+                            <th className="p-3">
+                              <div className="flex items-center gap-2">
+                                {visualMeasurementPoints[1]?.image && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewMeasurementModal(visualMeasurementPoints[1])}
+                                    className="w-8 h-8 rounded-lg bg-white border border-neutral-200 overflow-hidden p-0.5 hover:ring-2 hover:ring-[#C00078] transition-all cursor-pointer shrink-0"
+                                    title="Click to view Waist diagram"
+                                  >
+                                    <img
+                                      src={visualMeasurementPoints[1].image}
+                                      alt="Waist"
+                                      className="w-full h-full object-contain"
+                                    />
+                                  </button>
+                                )}
+                                <span>Waist</span>
+                              </div>
+                            </th>
+                            <th className="p-3">
+                              <div className="flex items-center gap-2">
+                                {visualMeasurementPoints[2]?.image && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewMeasurementModal(visualMeasurementPoints[2])}
+                                    className="w-8 h-8 rounded-lg bg-white border border-neutral-200 overflow-hidden p-0.5 hover:ring-2 hover:ring-[#C00078] transition-all cursor-pointer shrink-0"
+                                    title="Click to view Length diagram"
+                                  >
+                                    <img
+                                      src={visualMeasurementPoints[2].image}
+                                      alt="Length"
+                                      className="w-full h-full object-contain"
+                                    />
+                                  </button>
+                                )}
+                                <span>Length</span>
+                              </div>
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-100">
+                          <tr className="hover:bg-neutral-50/70 transition-colors">
+                            <td className="p-3 font-extrabold text-neutral-900">Free Size / Standard</td>
+                            <td className="p-3 font-medium text-neutral-700">{formatSizeValue('34 - 40 in')}</td>
+                            <td className="p-3 font-medium text-neutral-700">{formatSizeValue('28 - 36 in')}</td>
+                            <td className="p-3 font-medium text-neutral-700">{formatSizeValue('Full length / 5.5m saree')}</td>
+                          </tr>
+                          <tr className="hover:bg-neutral-50/70 transition-colors">
+                            <td className="p-3 font-extrabold text-neutral-900">Size 8</td>
+                            <td className="p-3 font-medium text-neutral-700">{formatSizeValue('36 in')}</td>
+                            <td className="p-3 font-medium text-neutral-700">{formatSizeValue('30 in')}</td>
+                            <td className="p-3 font-medium text-neutral-700">Tailored fit</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* VISUAL MEASUREMENT PICTURES CARDS DIRECTLY IN CHART TAB */}
+                <div className="pt-2 border-t border-neutral-100 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-extrabold text-neutral-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#C00078]" />
+                      <span>Visual Measurement Diagrams & Guidelines</span>
+                    </h4>
+                    <span className="text-[11px] text-neutral-400">Click any card to enlarge</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {visualMeasurementPoints.map((item, idx) => (
+                      <div
+                        key={idx}
+                        onClick={() => setPreviewMeasurementModal(item)}
+                        className="group bg-neutral-50/70 hover:bg-white rounded-2xl border border-neutral-200/80 hover:border-[#C00078]/50 p-2.5 flex flex-col justify-between transition-all duration-200 hover:shadow-xs cursor-pointer text-center"
+                      >
+                        <div>
+                          <div className="w-14 h-14 sm:w-16 sm:h-16 mx-auto rounded-xl bg-white border border-neutral-200/80 flex items-center justify-center p-1 relative overflow-hidden group-hover:border-pink-300 shadow-2xs">
+                            {item.image ? (
+                              <img
+                                src={item.image}
+                                alt={item.title}
+                                className="max-h-full max-w-full object-contain group-hover:scale-110 transition-transform duration-200"
+                              />
+                            ) : (
+                              <Ruler className="w-5 h-5 text-neutral-300" />
+                            )}
+                            <div className="absolute top-1 right-1 p-0.5 rounded bg-black/40 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                              <Maximize2 className="w-2.5 h-2.5" />
+                            </div>
+                          </div>
+                          <div className="mt-1.5">
+                            <span className="text-xs font-bold text-neutral-900 group-hover:text-[#C00078] transition-colors truncate block">
+                              {item.title}
+                            </span>
+                            <p className="text-[10px] text-neutral-500 mt-0.5 line-clamp-2 leading-tight">
+                              {item.instruction}
+                            </p>
+                          </div>
+                        </div>
+                        {item.tip && (
+                          <div className="mt-1.5 pt-1.5 border-t border-neutral-200/50 text-[9px] text-pink-700/80 font-medium truncate">
+                            💡 {item.tip}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 </div>
+              </div>
+            ) : (
+              /* TAB: VISUAL HOW-TO GUIDE */
+              <div className="space-y-4">
+                <p className="text-xs text-neutral-600">
+                  Follow these bespoke tailoring guidelines to measure yourself accurately with a soft tape measure.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {visualMeasurementPoints.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-neutral-50 rounded-2xl border border-neutral-200 p-4 space-y-3 hover:border-pink-300 hover:shadow-sm transition-all"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-[#C00078] text-white text-[10px] font-black flex items-center justify-center">
+                            {idx + 1}
+                          </span>
+                          <h4 className="text-sm font-bold text-neutral-900">{item.title}</h4>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMeasurementModal(item)}
+                          className="text-[11px] font-bold text-[#C00078] hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <Maximize2 className="w-3 h-3" />
+                          <span>Zoom</span>
+                        </button>
+                      </div>
+
+                      <div
+                        onClick={() => setPreviewMeasurementModal(item)}
+                        className="w-full h-28 sm:h-32 rounded-xl bg-white border border-neutral-200 flex items-center justify-center p-2 cursor-zoom-in group overflow-hidden"
+                      >
+                        {item.image ? (
+                          <img
+                            src={item.image}
+                            alt={item.title}
+                            className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform"
+                          />
+                        ) : (
+                          <Ruler className="w-12 h-12 text-neutral-300" />
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5 text-xs">
+                        <p className="text-neutral-700 leading-relaxed font-medium">
+                          <span className="font-bold text-neutral-900">How to measure: </span>
+                          {item.instruction}
+                        </p>
+                        {item.tip && (
+                          <div className="p-2 rounded-xl bg-pink-50/80 border border-pink-100 text-[11px] text-pink-900 leading-relaxed">
+                            <span className="font-bold">Tailor's Tip: </span>
+                            {item.tip}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Footer */}
+            <div className="pt-3 border-t border-neutral-100 flex items-center justify-between">
+              <span className="text-[11px] text-neutral-400">
+                Need customized fit? Select "Customizable" on the product page.
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsSizeGuideOpen(false)}
+                className="px-5 py-2 bg-neutral-900 text-white rounded-xl text-xs font-bold hover:bg-black transition-colors cursor-pointer shadow-2xs"
+              >
+                Close Guide
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Measurement Diagram Lightbox / Zoom Modal */}
+      {previewMeasurementModal && (
+        <div
+          className="fixed inset-0 z-60 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          onClick={() => setPreviewMeasurementModal(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="relative max-w-lg w-full bg-white rounded-3xl overflow-hidden shadow-2xl p-6 border border-neutral-200 space-y-4 animate-in zoom-in-95"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Ruler className="w-4 h-4 text-[#C00078]" />
+                <h4 className="font-extrabold text-neutral-900 text-base">
+                  {previewMeasurementModal.title}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewMeasurementModal(null)}
+                className="p-1.5 rounded-full hover:bg-neutral-100 text-neutral-400 hover:text-black cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="w-full h-72 sm:h-80 bg-neutral-50 rounded-2xl flex items-center justify-center p-3 border border-neutral-100">
+              {previewMeasurementModal.image ? (
+                <img
+                  src={previewMeasurementModal.image}
+                  alt={previewMeasurementModal.title}
+                  className="max-h-full max-w-full object-contain rounded-xl"
+                />
               ) : (
-                <div className="space-y-4">
-                  <p className="text-xs text-neutral-600">
-                    Standard garment size conversions in inches (in) and centimeters (cm).
-                  </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-neutral-100/80 text-neutral-800 font-bold border-b border-neutral-200">
-                          <th className="p-3">Size</th>
-                          <th className="p-3">Bust / Chest</th>
-                          <th className="p-3">Waist</th>
-                          <th className="p-3">Length</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-neutral-100">
-                        <tr>
-                          <td className="p-3 font-bold">Free Size / Standard</td>
-                          <td className="p-3">34 - 40 in</td>
-                          <td className="p-3">28 - 36 in</td>
-                          <td className="p-3">Full length / 5.5m saree</td>
-                        </tr>
-                        <tr>
-                          <td className="p-3 font-bold">Size 8</td>
-                          <td className="p-3">36 in</td>
-                          <td className="p-3">30 in</td>
-                          <td className="p-3">Tailored fit</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
+                <div className="text-center text-neutral-400 text-xs">No diagram image available</div>
+              )}
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <p className="text-neutral-700 leading-relaxed font-medium">
+                <strong className="text-neutral-900">How to measure: </strong>
+                {previewMeasurementModal.instruction}
+              </p>
+              {previewMeasurementModal.tip && (
+                <div className="p-2.5 rounded-xl bg-pink-50 border border-pink-200/80 text-[11px] text-pink-900 leading-relaxed">
+                  <strong>Tailoring Tip: </strong>
+                  {previewMeasurementModal.tip}
                 </div>
               )}
             </div>
 
-            <div className="pt-4 border-t border-neutral-100 flex justify-end">
+            <div className="pt-2 flex justify-end">
               <button
                 type="button"
-                onClick={() => setIsSizeGuideOpen(false)}
-                className="px-5 py-2 bg-neutral-900 text-white rounded-xl text-xs font-bold hover:bg-black cursor-pointer"
+                onClick={() => setPreviewMeasurementModal(null)}
+                className="px-4 py-2 bg-neutral-900 text-white rounded-xl text-xs font-bold hover:bg-black transition-colors cursor-pointer"
               >
-                Close Guide
+                Done
               </button>
             </div>
           </div>
@@ -2351,19 +2940,25 @@ export default function ProductDetailPage({
               gst_percentage: activeSizeObj?.gst_percentage !== undefined ? Number(activeSizeObj.gst_percentage) : (Number(product.gst_percentage) || 0),
             }
 
-            if (onAddToCart) {
-              await onAddToCart(
-                itemDataWithMeasurements,
-                quantity,
-                result.size || activeSizeObj?.size || 'Standard',
-                null,
-                false // Do not open cart drawer during checkout transition
-              )
-            }
+            const wasBuyNow = isBuyNowFlow
             setIsBuyNowFlow(false)
             setIsCustomMeasurementsOpen(false)
-            if (onOpenCheckout) {
-              onOpenCheckout()
+
+            if (wasBuyNow) {
+              // Straight to checkout, do NOT add to bag!
+              if (onOpenCheckout) {
+                onOpenCheckout([itemDataWithMeasurements])
+              }
+            } else {
+              if (onAddToCart) {
+                await onAddToCart(
+                  itemDataWithMeasurements,
+                  quantity,
+                  result.size || activeSizeObj?.size || 'Standard',
+                  null,
+                  true
+                )
+              }
             }
           }
         }}

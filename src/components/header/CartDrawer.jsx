@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useState, useMemo } from 'react'
 import {
   X,
   ShoppingBag,
@@ -15,7 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
-import { formatImageUrl, getDeliveryCharge, getPromoCodes } from '../../services/api'
+import { formatImageUrl, getDeliveryCharge, getPromoCodes, getGstRateSlabs, matchGstRateSlab } from '../../services/api'
 
 export default function CartDrawer({
   isOpen,
@@ -26,36 +26,68 @@ export default function CartDrawer({
   onClearCart,
   onCheckout,
 }) {
+  const [isRendered, setIsRendered] = useState(isOpen)
+  const [isVisible, setIsVisible] = useState(false)
   const [deliveryCharge, setDeliveryCharge] = useState(150)
+  const [gstRateSlabs, setGstRateSlabs] = useState([])
   const [promoCodes, setPromoCodes] = useState([])
   const [copiedCode, setCopiedCode] = useState(null)
   const [promoIdx, setPromoIdx] = useState(0)
   const [isPaused, setIsPaused] = useState(false)
 
+  // Smooth slide-in & slide-out transition controller
+  useEffect(() => {
+    let timeoutId = null
+    let rafId1 = null
+    let rafId2 = null
+
+    if (isOpen) {
+      setIsRendered(true)
+      // Allow browser to register initial translate-x-full state before triggering transition
+      rafId1 = requestAnimationFrame(() => {
+        rafId2 = requestAnimationFrame(() => {
+          setIsVisible(true)
+        })
+      })
+    } else {
+      setIsVisible(false)
+      timeoutId = setTimeout(() => {
+        setIsRendered(false)
+      }, 320)
+    }
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId)
+      if (rafId1) cancelAnimationFrame(rafId1)
+      if (rafId2) cancelAnimationFrame(rafId2)
+    }
+  }, [isOpen])
+
+  // Load delivery charge, promo codes, and customer GST slabs once on mount so drawer opening is instantaneous
   useEffect(() => {
     let ignore = false
     getDeliveryCharge().then((amount) => {
       if (!ignore && typeof amount === 'number') {
         setDeliveryCharge(amount)
       }
-    })
-    return () => {
-      ignore = true
-    }
-  }, [])
+    }).catch(() => {})
 
-  // Fetch dynamic promo codes from API / DB
-  useEffect(() => {
-    let ignore = false
     getPromoCodes().then((res) => {
       if (!ignore && res?.data && Array.isArray(res.data)) {
         setPromoCodes(res.data)
       }
     }).catch(() => {})
+
+    getGstRateSlabs().then((slabs) => {
+      if (!ignore && Array.isArray(slabs) && slabs.length > 0) {
+        setGstRateSlabs(slabs)
+      }
+    }).catch(() => {})
+
     return () => {
       ignore = true
     }
-  }, [isOpen])
+  }, [])
 
   // Reset index if bounds change
   useEffect(() => {
@@ -109,39 +141,98 @@ export default function CartDrawer({
     }
   }
 
-  if (!isOpen) return null
-
   const itemCount = cartItems.reduce((acc, i) => acc + (i.quantity || 1), 0)
   const subtotal = cartItems.reduce(
     (acc, item) => acc + (Number(item.price) || 0) * (item.quantity || 1),
     0
   )
+  const resolveItemGst = (item) => {
+    const unitPrice = Number(item.price || item.offer_price) || 0
+    const catName = String(item.category_name || (typeof item.category === 'string' ? item.category : item.category?.name) || '').toLowerCase()
+    const subcatName = String(item.subcategory_name || (typeof item.sub_category === 'string' ? item.sub_category : item.sub_category?.name) || '').toLowerCase()
+    const prodName = String(item.product_name || item.name || '').toLowerCase()
+
+    const isCloth = item.is_clothing !== undefined
+      ? Boolean(item.is_clothing)
+      : !(
+          String(item.category_type) === '0' ||
+          String(item.subcategory_type) === '0' ||
+          catName.includes('cup') ||
+          catName.includes('bottle') ||
+          catName.includes('non-clothing') ||
+          subcatName.includes('cup') ||
+          subcatName.includes('bottle') ||
+          prodName.includes('cup') ||
+          prodName.includes('bottle') ||
+          prodName.includes('mug')
+        )
+
+    let slab = null
+    let pct = 0
+    if (isCloth) {
+      slab = matchGstRateSlab(gstRateSlabs, unitPrice)
+      pct = Number(slab?.gst_percentage) || 0
+    } else {
+      pct = Number(item.subcat_gst_percent ?? item.subcat_gst_percentage ?? item.gst_percentage ?? 18)
+    }
+
+    const itemTotal = unitPrice * (item.quantity || 1)
+    const amount = item.price_breakdown?.customer_gst_amount
+      ? Number(item.price_breakdown.customer_gst_amount) * (item.quantity || 1)
+      : Math.round(((itemTotal * pct) / 100) * 100) / 100
+
+    return {
+      slab,
+      gst_percentage: pct,
+      gst_amount: amount,
+      gst_name: slab?.slab_name || (pct > 0 ? `GST (${pct}%)` : 'GST (0%)'),
+    }
+  }
+
   const totalGst = cartItems.reduce((acc, item) => {
-    const rawPct = item.gst_percentage !== undefined && item.gst_percentage !== null ? Number(item.gst_percentage) : null
-    const gstPct = rawPct !== null && rawPct > 0 ? rawPct : 18
     if (item.total_gst !== undefined && item.total_gst !== null && Number(item.total_gst) > 0) {
       return acc + Number(item.total_gst)
     }
-    if (gstPct > 0) {
-      const itemTotal = (Number(item.price) || 0) * (item.quantity || 1)
-      return acc + Math.round(((itemTotal * gstPct) / 100) * 100) / 100
-    }
-    return acc
+    const { gst_amount } = resolveItemGst(item)
+    return acc + gst_amount
   }, 0)
+
   const roundedGst = Math.round(totalGst * 100) / 100
-  const total = subtotal + roundedGst + (cartItems.length > 0 ? deliveryCharge : 0)
+  // Product prices are tax-inclusive (GST is already included in subtotal)
+  const total = subtotal + (cartItems.length > 0 ? deliveryCharge : 0)
+
+  const gstSummaryLabel = useMemo(() => {
+    if (cartItems.length === 0) return 'GST (18%)'
+    const pcts = [...new Set(cartItems.map((item) => resolveItemGst(item).gst_percentage))]
+    if (pcts.length === 1) return `GST (${pcts[0]}%)`
+    return 'GST (As applicable)'
+  }, [cartItems, gstRateSlabs])
+
+  if (!isRendered) return null
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" role="dialog" aria-modal="true">
-      {/* Dimmed Backdrop */}
+    <div
+      className={`fixed inset-0 z-50 overflow-hidden ${
+        isVisible ? 'pointer-events-auto' : 'pointer-events-none'
+      }`}
+      role="dialog"
+      aria-modal="true"
+    >
+      {/* Dimmed Backdrop with Smooth Fade */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity duration-300"
+        className={`fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+          isVisible ? 'opacity-100' : 'opacity-0'
+        }`}
       />
 
       {/* Drawer Container - Compact & Sleek Width */}
-      <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-8">
-        <div className="w-screen max-w-[365px] sm:max-w-[375px] bg-white shadow-2xl flex flex-col z-10 animate-in slide-in-from-right duration-300 rounded-l-2xl sm:rounded-l-3xl overflow-hidden">
+      <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-8 pointer-events-none">
+        <div
+          className={`w-screen max-w-[365px] sm:max-w-[375px] bg-white shadow-2xl flex flex-col z-10 rounded-l-2xl sm:rounded-l-3xl overflow-hidden transform-gpu will-change-transform transition-transform duration-300 ease-out pointer-events-auto ${
+            isVisible ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
           {/* 1. Header (Compact & Crisp) */}
           <div className="flex items-center justify-between px-4 sm:px-5 py-3 sm:py-3.5 border-b border-neutral-100 bg-white shrink-0">
             <div className="flex items-center gap-2">
@@ -268,7 +359,6 @@ export default function CartDrawer({
                             {/* Variant / Size */}
                             <p className="text-[11px] text-neutral-500 font-medium mt-0.5 truncate">
                               {variantText || 'Standard'}
-                              {Number(item.gst_percentage || 0) > 0 && ` • GST ${item.gst_percentage}%`}
                             </p>
 
                             {/* Customizable Tag if custom */}
@@ -307,7 +397,7 @@ export default function CartDrawer({
 
                             {/* Price */}
                             <span className="text-[16px] font-bold text-[#C00078] tabular-nums">
-                              ₹{itemPrice.toLocaleString('en-IN')}
+                              ₹{Math.round(Number(itemPrice)).toLocaleString('en-IN')}
                             </span>
                           </div>
                         </div>
@@ -321,26 +411,23 @@ export default function CartDrawer({
                   <div className="flex justify-between text-[#77717C]">
                     <span className="font-normal text-[13px]">Subtotal</span>
                     <span className="font-semibold text-[#24212A] text-[13px] tabular-nums">
-                      ₹{subtotal.toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-[#77717C]">
-                    <span className="font-normal text-[13px]">GST (18%)</span>
-                    <span className="font-semibold text-[#24212A] text-[13px] tabular-nums">
-                      + ₹{roundedGst.toLocaleString('en-IN')}
+                      ₹{Math.round(Number(subtotal)).toLocaleString('en-IN')}
                     </span>
                   </div>
                   <div className="flex justify-between text-[#77717C]">
                     <span className="font-normal text-[13px]">Delivery Charge</span>
-                    <span className="font-semibold text-[#24212A] text-[13px] tabular-nums">₹{deliveryCharge}</span>
+                    <span className="font-semibold text-[#24212A] text-[13px] tabular-nums">₹{Math.round(Number(deliveryCharge))}</span>
                   </div>
                 </div>
 
                 {/* Total */}
                 <div className="flex justify-between items-baseline pt-2 border-t border-neutral-100">
-                  <span className="text-sm sm:text-base font-semibold text-[#24212A]">Total</span>
+                  <div>
+                    <span className="text-sm sm:text-base font-semibold text-[#24212A]">Total</span>
+                    <p className="text-[10.5px] text-[#77717C] font-normal">Inclusive of all taxes</p>
+                  </div>
                   <span className="text-lg sm:text-xl font-bold text-[#C00078] tabular-nums">
-                    ₹{total.toLocaleString('en-IN')}
+                    ₹{Math.round(Number(total)).toLocaleString('en-IN')}
                   </span>
                 </div>
 

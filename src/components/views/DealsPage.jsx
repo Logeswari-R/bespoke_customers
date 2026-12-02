@@ -2,7 +2,13 @@ import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { ArrowLeft, Tag, Zap, Sparkles, ChevronRight, ChevronLeft, Scissors } from 'lucide-react'
 import { getCurrentDeals, getSuperSaverDeals, isProductCustomizable, isProductActive } from '../../services/api'
 import { PageLoadingAnimation } from '../animations'
-import { notifyContentReady } from '../../utils/scrollRestoration'
+import {
+  notifyContentReady,
+  getSavedPage,
+  saveCurrentPage,
+  clearSavedPage,
+  saveLastClickedProduct,
+} from '../../utils/scrollRestoration'
 
 export default function DealsPage({
   type = 'current-deals', // 'current-deals' | 'super-saver-deals'
@@ -41,12 +47,33 @@ export default function DealsPage({
 
   // Pagination Configuration: Exactly 15 items per page
   const ITEMS_PER_PAGE = 15
-  const [currentPage, setCurrentPage] = useState(1)
+  const [currentPage, setCurrentPage] = useState(() => getSavedPage('deals', 1))
   const topRef = useRef(null)
+  const prevDealsTypeRef = useRef(null)
 
   useEffect(() => {
-    setCurrentPage(1)
+    if (prevDealsTypeRef.current === null) {
+      prevDealsTypeRef.current = type
+      return
+    }
+    if (prevDealsTypeRef.current !== type) {
+      prevDealsTypeRef.current = type
+      setCurrentPage(1)
+      clearSavedPage('deals')
+    }
   }, [type])
+
+  useEffect(() => {
+    if (deals && deals.length > 0) {
+      notifyContentReady()
+    }
+  }, [deals])
+
+  const handlePageChange = (newPage) => {
+    setCurrentPage(newPage)
+    saveCurrentPage('deals', newPage)
+    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const activeDeals = useMemo(() => {
     return (deals || []).filter((d) => isProductActive(d.product || d))
@@ -153,25 +180,27 @@ export default function DealsPage({
               const price = deal.price || product.actual_price || deal.actual_price || '999.00'
 
               const discountPercent = (() => {
-                if (deal.discount_percentage && Number(deal.discount_percentage) > 0) {
-                  return Number(deal.discount_percentage)
-                }
-                if (product.discount_percentage && Number(product.discount_percentage) > 0) {
-                  return Number(product.discount_percentage)
-                }
                 const p = parseFloat(price)
                 const op = parseFloat(deal.original_price || product.original_price || deal.actual_price)
                 if (op > p && p > 0) {
                   return Math.round(((op - p) / op) * 100)
                 }
-                const fallbackPcts = [50, 45, 60, 40, 55, 35]
-                return fallbackPcts[Number(deal.id || prodId || 0) % fallbackPcts.length] || 50
+                if (deal.discount_percentage && Number(deal.discount_percentage) > 0 && op > p) {
+                  return Number(deal.discount_percentage)
+                }
+                if (product.discount_percentage && Number(product.discount_percentage) > 0 && op > p) {
+                  return Number(product.discount_percentage)
+                }
+                return 0
               })()
 
               return (
                 <div
                   key={deal.id || prodId}
-                  onClick={() =>
+                  id={`product-${prodId}`}
+                  data-product-id={prodId}
+                  onClick={() => {
+                    saveLastClickedProduct(prodId)
                     onSelectProduct({
                       ...product,
                       ...deal,
@@ -180,7 +209,7 @@ export default function DealsPage({
                       id: prodId,
                       product_id: prodId,
                     })
-                  }
+                  }}
                   className="group relative bg-neutral-100 rounded-2xl overflow-hidden shadow-xs hover:shadow-xl transition-all duration-500 cursor-pointer flex flex-col justify-end aspect-[3/4] border border-neutral-100 hover:border-pink-300/60 hover:-translate-y-1"
                 >
                   <img
@@ -255,10 +284,7 @@ export default function DealsPage({
                 <button
                   type="button"
                   disabled={safePage <= 1}
-                  onClick={() => {
-                    setCurrentPage((prev) => Math.max(1, prev - 1))
-                    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
+                  onClick={() => handlePageChange(Math.max(1, safePage - 1))}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                     safePage <= 1
                       ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'
@@ -277,10 +303,7 @@ export default function DealsPage({
                     <button
                       key={pageNum}
                       type="button"
-                      onClick={() => {
-                        setCurrentPage(pageNum)
-                        topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                      }}
+                      onClick={() => handlePageChange(pageNum)}
                       className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                         isCurrent
                           ? 'bg-[#C00078] text-white shadow-xs'
@@ -298,10 +321,7 @@ export default function DealsPage({
                 <button
                   type="button"
                   disabled={safePage >= totalPages}
-                  onClick={() => {
-                    setCurrentPage((prev) => Math.min(totalPages, prev + 1))
-                    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  }}
+                  onClick={() => handlePageChange(Math.min(totalPages, safePage + 1))}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                     safePage >= totalPages
                       ? 'opacity-40 cursor-not-allowed bg-neutral-100 text-neutral-400'

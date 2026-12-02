@@ -317,7 +317,7 @@ export default function InvoiceModal({
                     Place of Supply
                   </span>
                   <span className="font-bold text-neutral-900">
-                    {invoice.place_of_supply || 'Tamil Nadu'} ({invoice.seller_state_code_snapshot || '33'})
+                    {invoice.place_of_supply || 'Tamil Nadu'} ({delTo.state_code || invoice.delivered_to_snapshot?.state_code || '33'})
                   </span>
                 </div>
                 <div>
@@ -447,7 +447,7 @@ export default function InvoiceModal({
                       <th className="py-2.5 px-3 text-center">Qty</th>
                       <th className="py-2.5 px-3 text-right">Unit Price</th>
                       <th className="py-2.5 px-3 text-right">Discount</th>
-                      <th className="py-2.5 px-3 text-right">Taxable</th>
+                      <th className="py-2.5 px-3 text-right">Price After Discount</th>
                       <th className="py-2.5 px-3 text-center">GST %</th>
                       <th className="py-2.5 px-3 text-right">Total (₹)</th>
                     </tr>
@@ -524,20 +524,23 @@ export default function InvoiceModal({
                   const sgst = Number(invoice.sgst_amount || 0)
                   const igst = Number(invoice.igst_amount || 0)
                   const productGst = Number(cb.product_gst ?? (cgst + sgst + igst))
-                  const productGstRate = Number(cb.product_gst_rate ?? (taxableAmount > 0 ? Math.round((productGst / taxableAmount) * 100) : 18))
+                  const productGstRate = Number(
+                    cb.product_gst_rate ??
+                    (invoice.items?.[0]?.gst_rate != null
+                      ? Number(invoice.items[0].gst_rate)
+                      : taxableAmount > 0
+                        ? Math.round((productGst / taxableAmount) * 100)
+                        : 18)
+                  )
                   const productTotal = Number(cb.product_total ?? (taxableAmount + productGst))
 
-                  let pndBase = Number(cb.packing_delivery_charges ?? invoice.shipping_amount ?? 0)
-                  let pndGst = Number(cb.gst_on_pnd ?? invoice.shipping_tax_amount ?? 0)
-                  if (pndGst === 0 && pndBase > 0) {
-                    const b = Number((pndBase / 1.18).toFixed(2))
-                    pndGst = Number((pndBase - b).toFixed(2))
-                    pndBase = b
-                  }
+                  const deliveryCharge = Number(
+                    cb.delivery_charge ??
+                    (Number(invoice.shipping_amount || 0) + Number(invoice.shipping_tax_amount || 0))
+                  )
 
                   const discountPct = Number(cb.discount_percentage ?? (basicPrice > 0 ? Math.round((discountAmount / basicPrice) * 100) : 0))
-                  const pndGstRate = Number(cb.pnd_gst_rate ?? 18)
-                  const finalPayable = Number(cb.final_payable ?? invoice.grand_total ?? (productTotal + pndBase + pndGst))
+                  const finalPayable = Number(cb.final_payable ?? invoice.grand_total ?? (productTotal + deliveryCharge))
 
                   return (
                     <div className="p-4 rounded-2xl border border-neutral-200/90 bg-white text-xs space-y-2 shadow-2xs">
@@ -569,6 +572,24 @@ export default function InvoiceModal({
                         </div>
                       )}
 
+                      {/* Coupon Discount */}
+                      {Number(invoice.coupon_discount || cb.coupon_discount || 0) > 0 && (
+                        <div className="flex justify-between text-emerald-600">
+                          <span>Coupon Discount</span>
+                          <span className="font-semibold tabular-nums">
+                            -₹{Number(invoice.coupon_discount || cb.coupon_discount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Price After Discount */}
+                      <div className="flex justify-between text-neutral-800 font-semibold pt-1 border-t border-neutral-100">
+                        <span>Price After Discount</span>
+                        <span className="tabular-nums">
+                          ₹{taxableAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+
                       {/* 3. GST on Product */}
                       <div className="flex justify-between text-neutral-700">
                         <div className="flex items-center gap-1">
@@ -597,21 +618,15 @@ export default function InvoiceModal({
                         </span>
                       </div>
 
-                      {/* 5. Packing and Delivery charges */}
-                      <div className="flex justify-between text-neutral-700 pt-1">
-                        <span>Packing and Delivery charges</span>
-                        <span className="font-semibold text-neutral-900 tabular-nums">
-                          ₹{pndBase.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                      </div>
-
-                      {/* 6. GST on P&D */}
-                      <div className="flex justify-between text-neutral-700">
-                        <span>GST on P&D {pndGstRate}%</span>
-                        <span className="font-semibold text-neutral-900 tabular-nums">
-                          ₹{pndGst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                      </div>
+                      {/* 5. Delivery Charge */}
+                      {deliveryCharge > 0 && (
+                        <div className="flex justify-between text-neutral-700 pt-1">
+                          <span>Delivery Charge</span>
+                          <span className="font-semibold text-neutral-900 tabular-nums">
+                            ₹{deliveryCharge.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      )}
 
                       {/* 7. Final Payable */}
                       <div className="flex justify-between items-baseline pt-2.5 border-t-2 border-neutral-200 mt-2">

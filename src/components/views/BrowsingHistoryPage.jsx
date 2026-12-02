@@ -421,9 +421,9 @@ export default function BrowsingHistoryPage({
                               {/* Brand / Vendor Info */}
                               <p
                                 className="text-[11px] font-normal text-[#77717C] truncate"
-                                title={item.brand_name || 'Bespoke Atelier'}
+                                title={item.shop_name || item.brand_name || item.vendor_name || ''}
                               >
-                                {item.brand_name || 'Bespoke Atelier'}
+                                {item.shop_name || item.brand_name || item.vendor_name || ''}
                               </p>
 
                               {/* Title */}

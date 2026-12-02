@@ -20,8 +20,10 @@ import {
   Sparkles,
   CheckCircle2,
   Clock,
+  KeyRound,
 } from 'lucide-react'
 import { getUserProfile, deleteUserAccountApi, formatImageUrl } from '../../services/api'
+import ResetPasswordModal from '../common/ResetPasswordModal'
 
 export default function ProfileDashboardPage({
   currentUser,
@@ -33,6 +35,7 @@ export default function ProfileDashboardPage({
   const [profileData, setProfileData] = useState(currentUser)
   const [showLogoutModal, setShowLogoutModal] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const [showResetPasswordModal, setShowResetPasswordModal] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [feedbackMsg, setFeedbackMsg] = useState(null)
 
@@ -276,6 +279,31 @@ export default function ProfileDashboardPage({
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-neutral-400 group-hover:text-[#D6007A] group-hover:translate-x-0.5 transition-all" />
+          </button>
+
+          <div className="border-t border-neutral-100/90 ml-16" />
+
+          {/* Item 3b: Password & Security (Reset / Change Password inside Profile) */}
+          <button
+            type="button"
+            onClick={() => setShowResetPasswordModal(true)}
+            className="w-full px-5 py-4 flex items-center justify-between hover:bg-neutral-50/80 active:bg-neutral-100 transition-colors text-left cursor-pointer group"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-9 h-9 rounded-2xl bg-pink-50 flex items-center justify-center text-[#D6007A] group-hover:scale-105 transition-transform">
+                <KeyRound className="w-4 h-4" />
+              </div>
+              <div>
+                <span className="text-sm font-semibold text-neutral-800">Password & Security</span>
+                <p className="text-[11px] text-neutral-400">Reset or change your account password</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-bold text-[#D6007A] bg-pink-50 border border-pink-100 px-2 py-0.5 rounded-full">
+                Reset
+              </span>
+              <ChevronRight className="w-4 h-4 text-neutral-400 group-hover:text-[#D6007A] group-hover:translate-x-0.5 transition-all" />
+            </div>
           </button>
 
           <div className="border-t border-neutral-100/90 ml-16" />
@@ -562,6 +590,20 @@ export default function ProfileDashboardPage({
           </div>
         </div>
       )}
+
+      {/* In-Profile Reset Password Dialog */}
+      <ResetPasswordModal
+        isOpen={showResetPasswordModal}
+        onClose={() => setShowResetPasswordModal(false)}
+        currentUser={currentUser}
+        onSuccess={() => {
+          setFeedbackMsg({
+            type: 'success',
+            text: 'Your password has been successfully updated and secured!',
+          })
+          setTimeout(() => setFeedbackMsg(null), 4000)
+        }}
+      />
     </div>
   )
 }

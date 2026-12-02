@@ -10,6 +10,7 @@ import {
   Loader2,
   ShieldCheck,
   X,
+  KeyRound,
 } from 'lucide-react'
 import {
   getUserProfile,
@@ -18,6 +19,7 @@ import {
   verifyForgotPasswordOtpApi,
   formatImageUrl,
 } from '../../services/api'
+import ResetPasswordModal from '../common/ResetPasswordModal'
 
 export default function EditProfilePage({ currentUser, onBack, onProfileUpdated }) {
   const [name, setName] = useState(currentUser?.username || currentUser?.name || '')
@@ -39,6 +41,9 @@ export default function EditProfilePage({ currentUser, onBack, onProfileUpdated 
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false)
   const [otpError, setOtpError] = useState(null)
   const [otpSuccess, setOtpSuccess] = useState(null)
+
+  // Reset Password Modal State
+  const [showResetPasswordModal, setShowResetPasswordModal] = useState(false)
 
   const fileInputRef = useRef(null)
 
@@ -382,6 +387,35 @@ export default function EditProfilePage({ currentUser, onBack, onProfileUpdated 
               </div>
             </div>
 
+            {/* Password & Security Section */}
+            <div className="pt-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-neutral-600 mb-1.5">
+                Password & Security
+              </label>
+              <div className="p-4 rounded-2xl bg-pink-50/50 border border-pink-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-pink-100 flex items-center justify-center text-[#D6007A] shrink-0">
+                    <KeyRound className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-bold text-neutral-800">
+                      Account Password
+                    </h4>
+                    <p className="text-[11px] text-neutral-500">
+                      Update your password or reset using an OTP
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowResetPasswordModal(true)}
+                  className="px-4 py-2 bg-white hover:bg-[#D6007A] text-[#D6007A] hover:text-white border border-pink-200 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer whitespace-nowrap text-center"
+                >
+                  Reset Password
+                </button>
+              </div>
+            </div>
+
             {/* Save Button */}
             <div className="pt-4">
               <button
@@ -490,6 +524,20 @@ export default function EditProfilePage({ currentUser, onBack, onProfileUpdated 
           </div>
         </div>
       )}
+
+      {/* Password Reset Modal inside Profile */}
+      <ResetPasswordModal
+        isOpen={showResetPasswordModal}
+        onClose={() => setShowResetPasswordModal(false)}
+        currentUser={currentUser}
+        onSuccess={() => {
+          setFeedback({
+            type: 'success',
+            text: 'Your password has been successfully updated and secured!',
+          })
+          setTimeout(() => setFeedback(null), 4000)
+        }}
+      />
     </div>
   )
 }

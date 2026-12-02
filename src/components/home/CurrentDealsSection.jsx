@@ -233,32 +233,38 @@ export default function CurrentDealsSection({
             const isCustomizable = isProductCustomizable(product) || isProductCustomizable(deal)
             const productName = deal.product_name || product.product_name || deal.title || deal.name || 'Mens Designer Wear'
             const studioName =
-              deal.vendor_name ||
+              deal.shop_name ||
               deal.vendor?.shop_name ||
+              product.shop_name ||
               product.vendor?.shop_name ||
+              deal.vendor_name ||
               product.vendor_name ||
+              deal.seller_name ||
+              product.seller_name ||
               deal.name ||
-              'Bespoke Studio'
+              ''
 
             const discountPercent = (() => {
-              if (deal.discount_percentage && Number(deal.discount_percentage) > 0) {
-                return Number(deal.discount_percentage)
-              }
-              if (product.discount_percentage && Number(product.discount_percentage) > 0) {
-                return Number(product.discount_percentage)
-              }
               const p = parseFloat(price)
               const op = parseFloat(originalPrice)
               if (op > p && p > 0) {
                 return Math.round(((op - p) / op) * 100)
               }
-              const fallbackPcts = [50, 40, 60, 35, 45, 55]
-              return fallbackPcts[Number(deal.id || 0) % fallbackPcts.length] || 50
+              if (deal.discount_percentage && Number(deal.discount_percentage) > 0 && originalPrice && Number(originalPrice) > Number(price)) {
+                return Number(deal.discount_percentage)
+              }
+              if (product.discount_percentage && Number(product.discount_percentage) > 0 && originalPrice && Number(originalPrice) > Number(price)) {
+                return Number(product.discount_percentage)
+              }
+              return 0
             })()
 
+            const targetProdId = deal.product_id || deal.product?.id || deal.id
             return (
               <div
                 key={deal.id}
+                id={`product-${targetProdId}`}
+                data-product-id={targetProdId}
                 onClick={() => onSelectDeal && onSelectDeal(deal)}
                 className={`group relative rounded-3xl rounded-tr-lg overflow-hidden shadow-lg hover:shadow-2xl transition-all duration-500 cursor-pointer flex flex-col justify-end shrink-0 w-[185px] sm:w-[205px] md:w-[220px] aspect-[3/4] hover:-translate-y-1.5 bg-neutral-900 ${
                   isBespoke

@@ -62,7 +62,7 @@ export default function UserMenu({
     }
     closeTimeoutRef.current = setTimeout(() => {
       setIsOpen(false)
-    }, 250) // 250ms buffer so moving cursor from icon to menu never closes unexpectedly
+    }, 450) // 450ms generous buffer so cursor transition from avatar to menu never drops
   }
 
   useEffect(() => {
@@ -102,7 +102,7 @@ export default function UserMenu({
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="flex flex-col items-center justify-center p-1 text-neutral-700 hover:text-black transition-colors cursor-pointer group"
+        className="flex flex-col items-center justify-center p-1 sm:p-1.5 text-neutral-700 hover:text-[#C00078] transition-colors cursor-pointer group"
         aria-label="User Account"
         aria-expanded={isOpen}
       >
@@ -112,16 +112,16 @@ export default function UserMenu({
               src={userAvatar}
               alt={displayName}
               onError={() => setImgError(true)}
-              className="w-6 h-6 rounded-full object-cover ring-1 ring-neutral-200 group-hover:ring-[#D6007A] transition-all shadow-2xs"
+              className="w-6 h-6 rounded-full object-cover ring-1 ring-neutral-200 group-hover:ring-2 group-hover:ring-[#C00078] transition-all shadow-2xs"
             />
           ) : (
-            <User className="w-5 h-5 group-hover:scale-105 transition-transform" />
+            <User className="w-5 h-5 group-hover:scale-105 transition-transform text-neutral-700 group-hover:text-[#C00078]" />
           )}
           {currentUser && (
             <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-emerald-500 rounded-full ring-2 ring-white" />
           )}
         </div>
-        <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden lg:block truncate max-w-[64px]">
+        <span className="text-[10px] font-bold tracking-tight mt-0.5 hidden sm:block truncate max-w-[64px] group-hover:text-[#C00078] transition-colors">
           {currentUser ? displayName.split(' ')[0] : 'Profile'}
         </span>
       </button>
@@ -131,10 +131,13 @@ export default function UserMenu({
         <div
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
-          className="absolute right-0 top-full pt-1.5 w-56 z-50 animate-in fade-in slide-in-from-top-1 duration-150"
+          className="absolute right-0 top-full pt-1 sm:pt-1.5 w-60 z-50 animate-in fade-in slide-in-from-top-1 duration-150"
         >
-          {/* Invisible hover bridge to eliminate any gap between trigger and popover */}
-          <div className="absolute -top-3 left-0 right-0 h-4 bg-transparent pointer-events-auto" />
+          {/* Generous invisible hover bridge to prevent any cursor gap when moving between trigger and popover */}
+          <div
+            onMouseEnter={handleMouseEnter}
+            className="absolute -top-8 -left-8 -right-4 h-10 bg-transparent pointer-events-auto"
+          />
 
           <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-neutral-100 overflow-hidden ring-1 ring-black/5">
             {currentUser ? (

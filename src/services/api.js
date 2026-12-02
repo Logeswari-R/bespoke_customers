@@ -122,6 +122,54 @@ export async function getSpotlights() {
 }
 
 /**
+ * 4b. All Shops / Boutiques List
+ * Fetches all registered boutiques from /api/shoplist/view with rating and logo enrichment
+ */
+export async function getAllShops() {
+  try {
+    const res = await fetch(`${NODE_API}/api/shoplist/view`, {
+      headers: { Accept: 'application/json' },
+    })
+    if (res.ok) {
+      const json = await res.json()
+      if (json.status && Array.isArray(json.data) && json.data.length > 0) {
+        let spotlightMap = {}
+        try {
+          const spots = await getSpotlights()
+          if (Array.isArray(spots)) {
+            spots.forEach((sp) => {
+              const sid = String(sp.shop_id || sp.id)
+              spotlightMap[sid] = sp
+            })
+          }
+        } catch (_) {}
+
+        return json.data.map((item) => {
+          const sid = String(item.id || item.shop_id)
+          const spot = spotlightMap[sid]
+          return {
+            ...item,
+            id: item.id || item.shop_id,
+            shop_id: item.shop_id || item.id,
+            shop_name: item.shop_name || spot?.shop_name || item.title || 'Bespoke Boutique',
+            title: item.title || spot?.title || item.shop_name || 'Bespoke Atelier',
+            rating: item.rating ? parseFloat(item.rating) : (spot?.rating ? parseFloat(spot.rating) : 4.8),
+            background_image: spot?.background_image || item.img_path || null,
+            brand_logo: spot?.brand_logo || item.img_path || null,
+            image: item.img_path || spot?.background_image || null,
+          }
+        })
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to load /api/shoplist/view:', err.message)
+  }
+
+  // Fallback to getSpotlights()
+  return await getSpotlights()
+}
+
+/**
  * 5. Top Designers
  */
 export async function getDesigners() {
@@ -129,6 +177,7 @@ export async function getDesigners() {
 }
 
 /**
+ * 5. Designer Atelier Details
  * Fetch detailed designer atelier profile and curated products by designer ID
  */
 export async function getDesignerDetails(designerId) {
@@ -180,6 +229,74 @@ export async function getDesignerDetails(designerId) {
 }
 
 /**
+ * 5b. Shop / Boutique Atelier Details
+ * Fetch detailed shop / boutique profile, description, portfolio, and curated products by shop ID
+ */
+export async function getShopDetails(shopId) {
+  if (!shopId) return null
+  const id = String(shopId).trim()
+
+  // 1. Fetch from Node.js backend: /api/shoplist/product?shop_id=:id
+  try {
+    const res = await fetch(`${NODE_API}/api/shoplist/product?shop_id=${id}&per_page=100`, {
+      headers: { Accept: 'application/json' },
+    })
+    if (res.ok) {
+      const json = await res.json()
+      if (json.status && json.shop) {
+        return json.shop
+      }
+    }
+  } catch (err) {
+    console.warn(`Node API /api/shoplist/product?shop_id=${id} failed:`, err.message)
+  }
+
+  // 2. Fallback to /api/vendor/portfolio/:id to enrich description & portfolio
+  try {
+    const res = await fetch(`${NODE_API}/api/vendor/portfolio/${id}`, {
+      headers: { Accept: 'application/json' },
+    })
+    if (res.ok) {
+      const json = await res.json()
+      if (json.status && json.data) {
+        return {
+          id: json.data.vendor_id,
+          description: json.data.description,
+          portfolio: json.data.portfolio_images || [],
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`Node API /api/vendor/portfolio/${id} failed:`, err.message)
+  }
+
+  return null
+}
+
+/**
+ * 5c. Vendor Portfolio Details
+ * Fetch vendor portfolio images and description directly from /api/vendor/portfolio/:vendor_id
+ */
+export async function getVendorPortfolio(vendorId) {
+  if (!vendorId) return null
+  const id = String(vendorId).trim()
+  try {
+    const res = await fetch(`${NODE_API}/api/vendor/portfolio/${id}`, {
+      headers: { Accept: 'application/json' },
+    })
+    if (res.ok) {
+      const json = await res.json()
+      if (json.status && json.data) {
+        return json.data
+      }
+    }
+  } catch (err) {
+    console.warn(`getVendorPortfolio failed:`, err.message)
+  }
+  return null
+}
+
+/**
  * 6. Top Current Deals
  */
 export async function getCurrentDeals() {
@@ -225,7 +342,49 @@ export function isProductActive(product) {
 /**
  * 8. Products (Connected directly to bespokeBackend on Node.js / MySQL products table)
  */
+let cachedShopMap = null
+async function getShopLookupMap() {
+  if (cachedShopMap) return cachedShopMap
+  try {
+    const shops = await getAllShops()
+    if (Array.isArray(shops) && shops.length > 0) {
+      cachedShopMap = new Map()
+      shops.forEach((s) => {
+        const name = s.shop_name || s.seller_name || s.name || s.title
+        if (s.id && name) cachedShopMap.set(String(s.id), name)
+        if (s.shop_id && name) cachedShopMap.set(String(s.shop_id), name)
+      })
+      return cachedShopMap
+    }
+  } catch {}
+  return null
+}
+
+function enrichProductWithShopName(p, shopMap) {
+  if (!p) return p
+  const vId = String(p.vendor_id || p.vendor?.id || '').trim()
+  if (vId && shopMap && shopMap.has(vId)) {
+    const realShop = shopMap.get(vId)
+    if (!p.shop_name || p.shop_name === 'Bespoke Atelier' || p.shop_name === 'Bespoke Studio' || (p.shop_name === 'Gen Beta' && vId !== '1')) {
+      p.shop_name = realShop
+    }
+    if (!p.vendor_name || p.vendor_name === 'Bespoke Atelier' || p.vendor_name === 'Bespoke Studio' || (p.vendor_name === 'Gen Beta' && vId !== '1')) {
+      p.vendor_name = realShop
+    }
+    if (!p.brand || p.brand === 'Bespoke Atelier' || p.brand === 'Bespoke Studio' || (p.brand === 'Gen Beta' && vId !== '1')) {
+      p.brand = realShop
+    }
+    if (p.vendor) {
+      p.vendor.shop_name = p.vendor.shop_name || realShop
+    }
+  }
+  return p
+}
+
 export async function getProducts(params = {}) {
+  let productsList = []
+  let nodeSuccess = false
+
   // Attempt from local bespokeBackend first
   try {
     const query = new URLSearchParams(params).toString()
@@ -234,26 +393,39 @@ export async function getProducts(params = {}) {
     if (res.ok) {
       const json = await res.json()
       if (json.status && Array.isArray(json.data)) {
-        return json.data.filter(isProductActive)
+        productsList = json.data.filter(isProductActive)
+        nodeSuccess = true
       }
     }
   } catch (nodeErr) {
     console.warn('Node API products fetch failed, falling back to remote endpoint:', nodeErr.message)
   }
 
-  // Fallback to Laravel endpoints
-  try {
-    const list = await fetchEndpoint('/product/list?per_page=50')
-    return Array.isArray(list) ? list.filter(isProductActive) : []
-  } catch {
+  // Fallback to Laravel endpoints ONLY if Node API failed to connect
+  if (!nodeSuccess) {
     try {
-      const list = await fetchEndpoint('/products?per_page=50')
-      return Array.isArray(list) ? list.filter(isProductActive) : []
-    } catch (err) {
-      console.warn('Could not fetch products from API, returning empty list', err)
-      return []
+      const list = await fetchEndpoint('/product/list?per_page=50')
+      productsList = Array.isArray(list) ? list.filter(isProductActive) : []
+    } catch {
+      try {
+        const list = await fetchEndpoint('/products?per_page=50')
+        productsList = Array.isArray(list) ? list.filter(isProductActive) : []
+      } catch (err) {
+        console.warn('Could not fetch products from API, returning empty list', err)
+        productsList = []
+      }
     }
   }
+
+  // Enrich any product lacking an authentic shop name using shoplist registry
+  try {
+    const shopMap = await getShopLookupMap()
+    if (shopMap && Array.isArray(productsList)) {
+      productsList.forEach((p) => enrichProductWithShopName(p, shopMap))
+    }
+  } catch {}
+
+  return productsList
 }
 
 /**
@@ -266,6 +438,8 @@ export async function getProductDetails(productId) {
   const targetId = String(productId).trim()
   console.log(`[Bespoke API] Requesting show/product?product_id=${targetId}`)
 
+  let prod = null
+
   // 1. Fetch from local Node.js backend: /api/show/product?product_id=:id
   try {
     const res = await fetch(`${NODE_API}/api/show/product?product_id=${targetId}`, {
@@ -274,7 +448,7 @@ export async function getProductDetails(productId) {
     if (res.ok) {
       const json = await res.json()
       if (json.status && json.data) {
-        return json.data
+        prod = json.data
       }
     }
   } catch (err) {
@@ -282,66 +456,83 @@ export async function getProductDetails(productId) {
   }
 
   // 2. Fallback to /show/product?product_id=:id on Node API
-  try {
-    const res = await fetch(`${NODE_API}/show/product?product_id=${targetId}`, {
-      headers: { Accept: 'application/json' },
-    })
-    if (res.ok) {
-      const json = await res.json()
-      if (json.status && json.data) {
-        return json.data
+  if (!prod) {
+    try {
+      const res = await fetch(`${NODE_API}/show/product?product_id=${targetId}`, {
+        headers: { Accept: 'application/json' },
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json.status && json.data) {
+          prod = json.data
+        }
       }
+    } catch (err) {
+      console.warn(`Node API /show/product?product_id=${targetId} failed:`, err.message)
     }
-  } catch (err) {
-    console.warn(`Node API /show/product?product_id=${targetId} failed:`, err.message)
   }
 
   // 3. Fallback via Vite proxy /bespoke-api/show/product (prevents browser CORS)
-  try {
-    const res = await fetch(`/bespoke-api/show/product?product_id=${targetId}`, {
-      headers: { Accept: 'application/json' },
-    })
-    if (res.ok) {
-      const json = await res.json()
-      if (json.status && json.data) {
-        return json.data
+  if (!prod) {
+    try {
+      const res = await fetch(`/bespoke-api/show/product?product_id=${targetId}`, {
+        headers: { Accept: 'application/json' },
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json.status && json.data) {
+          prod = json.data
+        }
       }
+    } catch (err) {
+      console.warn(`Proxy /bespoke-api/show/product?product_id=${targetId} failed:`, err.message)
     }
-  } catch (err) {
-    console.warn(`Proxy /bespoke-api/show/product?product_id=${targetId} failed:`, err.message)
   }
 
-  // 3. Direct remote API call
-  try {
-    const res = await fetch(`http://43.204.68.67/bespoke/public/api/show/product?product_id=${targetId}`, {
-      headers: { Accept: 'application/json' },
-    })
-    if (res.ok) {
-      const json = await res.json()
-      if (json.status && json.data) {
-        return json.data
+  // 4. Direct remote API call
+  if (!prod) {
+    try {
+      const res = await fetch(`http://43.204.68.67/bespoke/public/api/show/product?product_id=${targetId}`, {
+        headers: { Accept: 'application/json' },
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json.status && json.data) {
+          prod = json.data
+        }
       }
+    } catch (err) {
+      console.warn(`Direct remote show/product?product_id=${targetId} failed:`, err.message)
     }
-  } catch (err) {
-    console.warn(`Direct remote show/product?product_id=${targetId} failed:`, err.message)
   }
 
-  // 4. Fallback to /product/:id from Node API
-  try {
-    const res = await fetch(`${NODE_API}/product/${targetId}`, {
-      headers: { Accept: 'application/json' },
-    })
-    if (res.ok) {
-      const json = await res.json()
-      if (json.status && (json.data || json.product)) {
-        return json.data || json.product
+  // 5. Fallback to /product/:id from Node API
+  if (!prod) {
+    try {
+      const res = await fetch(`${NODE_API}/product/${targetId}`, {
+        headers: { Accept: 'application/json' },
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json.status && (json.data || json.product)) {
+          prod = json.data || json.product
+        }
       }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
 
-  return null
+  if (prod) {
+    try {
+      const shopMap = await getShopLookupMap()
+      if (shopMap) {
+        enrichProductWithShopName(prod, shopMap)
+      }
+    } catch {}
+  }
+
+  return prod
 }
 
 /**
@@ -587,6 +778,80 @@ export function buildTaxonomy(categoriesData = [], subcategoriesData = []) {
 /**
  * Load all homepage sections in one batch for high-performance rendering
  */
+export const DEFAULT_SPOTLIGHTS = [
+  {
+    id: 12,
+    shop_id: "14",
+    shop_name: "Tifara - Multi Designer Boutique",
+    background_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/backgrounds/YsOw51X3e5YvulLLPGU6IpHYSY8g8c.webp",
+    price: "799",
+    title: "After glow",
+    brand_logo: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/logos/8ae7de49-a02e-4862-b25b-3c28c85f69df.webp",
+  },
+  {
+    id: 13,
+    shop_id: "15",
+    shop_name: "Gen Beta",
+    background_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/backgrounds/MtBav9kynkxD7WIbZRalivKm9b6QRI.webp",
+    price: "499",
+    title: "Gen Beta",
+    brand_logo: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/logos/1ByFvIqGhrNbrmvHDu6CyCiewEhfGA.webp",
+  },
+  {
+    id: 14,
+    shop_id: "16",
+    shop_name: "Nazia Syed",
+    background_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/backgrounds/dlBqCuRjyvYb2PaZg6VedHFjMTQl7c.webp",
+    price: "1299",
+    title: "Nazia Syed",
+    brand_logo: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/logos/FKJtIpvCiMct4arDjZAmEOlT09Ycy7.webp",
+  },
+  {
+    id: 15,
+    shop_id: "17",
+    shop_name: "Glamour Galore",
+    background_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/backgrounds/Oe3z0jlcQpX9BYhwRMaEs3wy8z4EEs.webp",
+    price: "899",
+    title: "Glamour Galore",
+    brand_logo: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/spotlight/logos/gxOsYUfmAsP07tqPhpppa7kHSU1JjP.webp",
+  },
+]
+
+export const DEFAULT_DESIGNERS = [
+  {
+    id: 5,
+    designer_id: "16",
+    designer_name: "Nazia Syed",
+    designer_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/designers/ndaFegXZ38rCQQQvUY1QAIvXfhEXza.webp",
+    designer_title: "International Styles",
+    designer_rating: "4.7",
+  },
+  {
+    id: 6,
+    designer_id: "17",
+    designer_name: "Kimora",
+    designer_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/designers/5uVKb9C6rSEfu7PVA7xesbOAJX6rj0.webp",
+    designer_title: "Bridal & Heritage",
+    designer_rating: "4.8",
+  },
+  {
+    id: 7,
+    designer_id: "18",
+    designer_name: "Coco Chanel",
+    designer_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/designers/A6d48LnpZT3eTmpkpQFSpkdIUBi4g4.webp",
+    designer_title: "Classic Haute Couture",
+    designer_rating: "4.9",
+  },
+  {
+    id: 8,
+    designer_id: "19",
+    designer_name: "Giorgio Armani",
+    designer_image: "https://bespoke-2026.s3.ap-south-1.amazonaws.com/designers/lDskwYkQdtayFfmeVhO7MUp0ShhlWG.webp",
+    designer_title: "Italian Bespoke Tailoring",
+    designer_rating: "4.9",
+  },
+]
+
 export async function getHomePageData() {
   const [
     categories,
@@ -609,7 +874,9 @@ export async function getHomePageData() {
   ])
 
   const safeVal = (res, fallback = []) =>
-    res.status === 'fulfilled' && Array.isArray(res.value) ? res.value : fallback
+    res.status === 'fulfilled' && Array.isArray(res.value) && res.value.length > 0
+      ? res.value
+      : fallback
 
   const rawCats = safeVal(categories)
   const rawSubs = safeVal(subcategories)
@@ -619,8 +886,8 @@ export async function getHomePageData() {
     categories: rawCats,
     subcategories: rawSubs,
     banners: safeVal(banners),
-    spotlights: safeVal(spotlights),
-    designers: safeVal(designers),
+    spotlights: safeVal(spotlights, DEFAULT_SPOTLIGHTS),
+    designers: safeVal(designers, DEFAULT_DESIGNERS),
     currentDeals: safeVal(currentDeals),
     superSaverDeals: safeVal(superSaverDeals),
     products: safeVal(products),
@@ -734,6 +1001,21 @@ export async function resetPasswordWithOtpApi({ identifier, newPassword, otp }) 
   } catch (err) {
     console.error('Error resetting password:', err)
     return { status: false, message: err.message || 'Failed to reset password' }
+  }
+}
+
+export async function changePasswordApi({ userId, currentPassword, newPassword }) {
+  try {
+    const res = await fetch(`${NODE_API}/api/auth/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, currentPassword, newPassword }),
+    })
+    const data = await res.json()
+    return data
+  } catch (err) {
+    console.error('Error changing password:', err)
+    return { status: false, message: err.message || 'Failed to change password' }
   }
 }
 
@@ -1180,15 +1462,21 @@ export async function getUserOrders(userId, page = 1) {
 
 export async function getOrderDetails(saleOrderId) {
   if (!saleOrderId) return { status: false, data: null }
+  const isOrderCode =
+    typeof saleOrderId === 'string' &&
+    (saleOrderId.toUpperCase().startsWith('ORD') || saleOrderId.toUpperCase().startsWith('SID'))
+  const queryParam = isOrderCode
+    ? `order_id=${encodeURIComponent(saleOrderId)}&sale_order_id=${encodeURIComponent(saleOrderId)}`
+    : `sale_order_id=${encodeURIComponent(saleOrderId)}`
   try {
-    const res = await fetch(`${NODE_API}/api/order/detail-mobile?sale_order_id=${saleOrderId}`)
+    const res = await fetch(`${NODE_API}/api/order/detail-mobile?${queryParam}`)
     if (res.ok) {
       const json = await res.json()
       return { status: json.status === true || json.status === 'true', data: json.data }
     }
   } catch {
     try {
-      const res = await fetch(`${PROXY_URL}/order/detail-mobile?sale_order_id=${saleOrderId}`)
+      const res = await fetch(`${PROXY_URL}/order/detail-mobile?${queryParam}`)
       const json = await res.json()
       return { status: json.status === true || json.status === 'true', data: json.data }
     } catch (err) {
@@ -1764,6 +2052,63 @@ export async function getDeliveryCharge() {
 }
 
 /**
+ * GST Rate Slabs API
+ * Fetches active GST rate slabs from Node.js backend
+ */
+export async function getGstRateSlabs() {
+  try {
+    const res = await fetch(`${NODE_API}/api/gst-rate-slabs/list?per_page=100`)
+    if (res.ok) {
+      const json = await res.json()
+      if (json.status && json.data) {
+        return json.data
+      }
+    }
+  } catch (err) {
+    console.warn('getGstRateSlabs failed:', err.message)
+  }
+  return [
+    { min_price: 0, max_price: 2500, gst_percentage: 5, condition_type: 'LESS_THAN_OR_EQUAL', slab_name: 'Apparel Rate (≤ ₹2,500)' },
+    { min_price: 2500, max_price: null, gst_percentage: 18, condition_type: 'GREATER_THAN', slab_name: 'Apparel Rate (> ₹2,500)' },
+  ]
+}
+
+/**
+ * Matches a price against GST rate slabs
+ */
+export function matchGstRateSlab(slabs = [], price = 0) {
+  const numPrice = Number(price) || 0
+  const list = Array.isArray(slabs) && slabs.length > 0 ? slabs : [
+    { min_price: 0, max_price: 2500, gst_percentage: 5, condition_type: 'LESS_THAN_OR_EQUAL', slab_name: 'Apparel Rate (≤ ₹2,500)' },
+    { min_price: 2500, max_price: null, gst_percentage: 18, condition_type: 'GREATER_THAN', slab_name: 'Apparel Rate (> ₹2,500)' },
+  ]
+
+  for (const slab of list) {
+    if (slab.status !== undefined && String(slab.status) !== '1') continue
+    const minP = Number(slab.min_price) || 0
+    const maxP = slab.max_price !== null && slab.max_price !== undefined && slab.max_price !== ''
+      ? Number(slab.max_price)
+      : Infinity
+
+    if (slab.condition_type === 'LESS_THAN_OR_EQUAL') {
+      if (numPrice <= maxP && (minP === 0 || numPrice >= minP)) {
+        return slab
+      }
+    } else if (slab.condition_type === 'GREATER_THAN') {
+      if (numPrice > minP) {
+        return slab
+      }
+    } else {
+      if (numPrice >= minP && numPrice <= maxP) {
+        return slab
+      }
+    }
+  }
+
+  return list[0]
+}
+
+/**
  * Payment failed callback API
  */
 export async function paymentFailedApi({ razorpay_order_id } = {}) {
@@ -1994,27 +2339,18 @@ export async function getOrderInvoicesApi(orderId, userId = null, saleOrderId = 
     let sId = null
     if (typeof userId === 'object' && userId !== null) {
       uId = userId.userId || userId.user_id || getStoredUserId()
-      sId = userId.saleOrderId || userId.sale_order_id || userId.sale_order || userId.sale_id || null
+      sId = userId.saleOrderId || userId.sale_order_id || userId.sale_id || null
     } else {
       uId = userId || getStoredUserId()
       sId = saleOrderId || null
     }
 
-    let targetUrl = ''
-    if (sId) {
-      targetUrl = `${NODE_API}/api/customer/orders/invoice?sale_order=${encodeURIComponent(sId)}`
-      if (uId) targetUrl += `&user_id=${encodeURIComponent(uId)}`
-    } else if (orderId) {
-      const params = new URLSearchParams()
-      if (uId) params.append('user_id', uId)
-      const query = params.toString() ? `?${params.toString()}` : ''
-      targetUrl = `${NODE_API}/api/customer/orders/${orderId}/invoice${query}`
-    } else {
-      targetUrl = `${NODE_API}/api/customer/orders/invoice`
-      if (uId) targetUrl += `?user_id=${encodeURIComponent(uId)}`
-    }
+    const params = new URLSearchParams()
+    if (sId) params.append('sale_order_id', sId)
+    else if (uId) params.append('user_id', uId)
 
-    const res = await fetch(targetUrl)
+    const query = params.toString() ? `?${params.toString()}` : ''
+    const res = await fetch(`${NODE_API}/api/customer/orders/${orderId}/invoice${query}`)
     const json = await res.json()
     return json
   } catch (err) {

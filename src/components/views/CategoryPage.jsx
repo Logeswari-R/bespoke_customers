@@ -29,7 +29,13 @@ import {
   isProductActive,
   formatImageUrl,
 } from '../../services/api'
-import { notifyContentReady } from '../../utils/scrollRestoration'
+import {
+  notifyContentReady,
+  getSavedPage,
+  saveCurrentPage,
+  clearSavedPage,
+  saveLastClickedProduct,
+} from '../../utils/scrollRestoration'
 
 // Color map for luxury swatches
 const COLOR_HEX_MAP = {
@@ -74,7 +80,9 @@ export default function CategoryPage({
   const [selectedSubId, setSelectedSubId] = useState(category?.selectedSubcategory || 'ALL')
   const [isLoading, setIsLoading] = useState(true)
   const [sortBy, setSortBy] = useState('featured')
-  const [currentPage, setCurrentPage] = useState(1)
+  const categoryKey = `category_${category?.id || category?.category_id || 'all'}`
+  const [currentPage, setCurrentPage] = useState(() => getSavedPage(categoryKey, 1))
+  const prevCategoryFiltersRef = useRef(null)
   const itemsPerPage = 15
 
   // Faceted Filter States
@@ -379,7 +387,7 @@ export default function CategoryPage({
       if (selectedTailoring === 'ready_made' && isProductCustomizable(p)) return false
 
       // 3. Price Range
-      const price = Number(p.discount_price || p.actual_price || p.price || 0)
+      const price = Number(p.discount_price ?? p.offer_price ?? p.price ?? p.actual_price ?? 0)
       if (priceRange.min !== '' && price < Number(priceRange.min)) return false
       if (priceRange.max !== '' && price > Number(priceRange.max)) return false
 
@@ -443,8 +451,8 @@ export default function CategoryPage({
   // 6. Sort Products
   const sortedProducts = useMemo(() => {
     return [...filteredProducts].sort((a, b) => {
-      const priceA = Number(a.discount_price || a.actual_price || a.price || 0)
-      const priceB = Number(b.discount_price || b.actual_price || b.price || 0)
+      const priceA = Number(a.discount_price ?? a.offer_price ?? a.price ?? a.actual_price ?? 0)
+      const priceB = Number(b.discount_price ?? b.offer_price ?? b.price ?? b.actual_price ?? 0)
       const ratingA = Number(a.rating || 0)
       const ratingB = Number(b.rating || 0)
 
@@ -456,9 +464,42 @@ export default function CategoryPage({
     })
   }, [filteredProducts, sortBy])
 
-  // Pagination Configuration
+  // Reset to page 1 ONLY when user actively changes a filter (never on mount, remount, or back navigation)
   useEffect(() => {
-    setCurrentPage(1)
+    const currentFilters = {
+      selectedSubId,
+      sortBy,
+      selectedTailoring,
+      selectedSizes: JSON.stringify(selectedSizes),
+      selectedFabrics: JSON.stringify(selectedFabrics),
+      selectedColors: JSON.stringify(selectedColors),
+      selectedBoutiques: JSON.stringify(selectedBoutiques),
+      priceRange: JSON.stringify(priceRange),
+      minRating,
+    }
+
+    if (!prevCategoryFiltersRef.current) {
+      prevCategoryFiltersRef.current = currentFilters
+      return
+    }
+
+    const prev = prevCategoryFiltersRef.current
+    const changed =
+      prev.selectedSubId !== currentFilters.selectedSubId ||
+      prev.sortBy !== currentFilters.sortBy ||
+      prev.selectedTailoring !== currentFilters.selectedTailoring ||
+      prev.selectedSizes !== currentFilters.selectedSizes ||
+      prev.selectedFabrics !== currentFilters.selectedFabrics ||
+      prev.selectedColors !== currentFilters.selectedColors ||
+      prev.selectedBoutiques !== currentFilters.selectedBoutiques ||
+      prev.priceRange !== currentFilters.priceRange ||
+      prev.minRating !== currentFilters.minRating
+
+    if (changed) {
+      prevCategoryFiltersRef.current = currentFilters
+      setCurrentPage(1)
+      clearSavedPage(categoryKey)
+    }
   }, [
     selectedSubId,
     sortBy,
@@ -469,7 +510,14 @@ export default function CategoryPage({
     selectedBoutiques,
     priceRange,
     minRating,
+    categoryKey,
   ])
+
+  useEffect(() => {
+    if (!isLoading && allProducts && allProducts.length > 0) {
+      notifyContentReady()
+    }
+  }, [isLoading, allProducts])
 
   const totalItems = sortedProducts.length
   const totalPages = Math.max(1, Math.ceil(totalItems / itemsPerPage))
@@ -482,6 +530,7 @@ export default function CategoryPage({
 
   const handlePageChange = (newPage) => {
     setCurrentPage(newPage)
+    saveCurrentPage(categoryKey, newPage)
     if (topRef.current) {
       topRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } else {
@@ -1292,8 +1341,8 @@ export default function CategoryPage({
                 <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
                   {paginatedProducts.map((p) => {
                     const isWishlisted = wishlistIds.map(Number).includes(Number(p.id))
-                    const price = p.discount_price || p.actual_price || p.price
-                    const originalPrice = p.actual_price || p.original_price
+                    const price = p.discount_price ?? p.offer_price ?? p.price ?? p.actual_price
+                    const originalPrice = p.original_price ?? p.actual_price ?? price
                     const prodId = Number(p.product_id || p.id)
                     const targetMatId = p.material_id || p.variant_id || p.selectedMaterialId || null
                     const isInCart = cartItems.some((c) => {
@@ -1316,7 +1365,12 @@ export default function CategoryPage({
                     return (
                       <div
                         key={p.unique_id || `${p.id}-${p.variant_id || 0}`}
-                        onClick={() => onSelectProduct(p)}
+                        id={`product-${p.id}`}
+                        data-product-id={p.id}
+                        onClick={() => {
+                          saveLastClickedProduct(p.id)
+                          onSelectProduct(p)
+                        }}
                         className="group card-luxury overflow-hidden flex flex-col cursor-pointer bg-white rounded-2xl border border-neutral-200/80 shadow-xs hover:shadow-md transition-all duration-300"
                       >
                         {/* Garment Image Box */}
@@ -1425,9 +1479,9 @@ export default function CategoryPage({
                             {/* Boutique / Shop name */}
                             <p
                               className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider truncate mb-1"
-                              title={p.vendor_name || p.shop_name || 'Bespoke Studio'}
+                              title={p.shop_name || p.vendor?.shop_name || p.vendor_name || p.seller_name || p.brand || (p.vendor_id ? `Shop #${p.vendor_id}` : '')}
                             >
-                              {p.vendor_name || p.shop_name || 'Bespoke Studio'}
+                              {p.shop_name || p.vendor?.shop_name || p.vendor_name || p.seller_name || p.brand || (p.vendor_id ? `Shop #${p.vendor_id}` : '')}
                             </p>
 
                             {/* Product Title */}

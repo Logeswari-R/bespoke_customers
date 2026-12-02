@@ -224,13 +224,20 @@ export default function RecentlyViewedSection({
 
             const price = parseFloat(item.selling_price || item.price || item.offer_price || 499)
             const originalPrice = parseFloat(item.original_price || item.actual_price || 0)
-            const discountPercent = parseInt(item.discount_percentage || 0, 10)
+            const discountPercent =
+              originalPrice > price && price > 0
+                ? (parseInt(item.discount_percentage || 0, 10) > 0
+                    ? parseInt(item.discount_percentage, 10)
+                    : Math.round(((originalPrice - price) / originalPrice) * 100))
+                : 0
             const customizable = isProductCustomizable(item)
             const imageUrl = formatImageUrl(item.product_image || item.image || item.main_image)
 
             return (
               <div
                 key={`rv-${prodId}`}
+                id={`product-${prodId}`}
+                data-product-id={prodId}
                 onClick={() => onSelectProduct && onSelectProduct(item)}
                 className={`group relative rounded-2xl overflow-hidden transition-all duration-300 cursor-pointer flex flex-col justify-between shrink-0 w-[175px] sm:w-[200px] md:w-[220px] bg-white ${
                   isBespoke
@@ -365,9 +372,9 @@ export default function RecentlyViewedSection({
                     {/* Brand / Vendor Info */}
                     <p
                       className="text-[11px] font-normal text-[#77717C] truncate"
-                      title={item.brand_name || 'Bespoke Atelier'}
+                      title={item.shop_name || item.brand_name || item.vendor_name || ''}
                     >
-                      {item.brand_name || 'Bespoke Atelier'}
+                      {item.shop_name || item.brand_name || item.vendor_name || ''}
                     </p>
 
                     {/* Title */}

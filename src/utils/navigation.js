@@ -39,7 +39,10 @@ export function getUrlForViewState(type, data) {
     const oId = data?.orderId || data?.id
     return oId ? `/orders/${oId}` : '/orders'
   }
-  if (type === 'order-confirmed') return '/order-confirmed'
+  if (type === 'order-confirmed') {
+    const oId = data?.orderId || data?.id || data?.order_id
+    return oId ? `/order-confirmed?order_id=${encodeURIComponent(oId)}` : '/order-confirmed'
+  }
   if (type === 'addresses') return '/addresses'
   if (type === 'measurements') return '/measurements'
   if (type === 'notifications') return '/notifications'
@@ -179,7 +182,24 @@ export function parseUrlToViewState(pathname = '/', search = '') {
 
   // 12. Order Confirmed: /order-confirmed
   if (cleanPath === '/order-confirmed') {
-    return { type: 'order-confirmed', data: null }
+    const qOrderId = params.get('order_id') || params.get('orderId') || params.get('id')
+    let cached = null
+    try {
+      const raw =
+        typeof sessionStorage !== 'undefined'
+          ? sessionStorage.getItem('bespoke_last_confirmed_order')
+          : null
+      const rawLocal =
+        !raw && typeof localStorage !== 'undefined'
+          ? localStorage.getItem('bespoke_last_confirmed_order')
+          : null
+      const json = raw || rawLocal
+      if (json) cached = JSON.parse(json)
+    } catch (e) {}
+    return {
+      type: 'order-confirmed',
+      data: cached || (qOrderId ? { orderId: qOrderId } : null),
+    }
   }
 
   // 13. Addresses: /addresses

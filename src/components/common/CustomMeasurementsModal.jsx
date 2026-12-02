@@ -11,6 +11,7 @@ import {
   RotateCcw,
   User,
   Plus,
+  Eye,
 } from 'lucide-react'
 import {
   getProductMeasurementsSizeWise,
@@ -19,6 +20,7 @@ import {
   saveMeasurementProfile,
   formatImageUrl,
 } from '../../services/api'
+import { getMeasurementGuide } from '../views/MeasurementsPage'
 
 export default function CustomMeasurementsModal({
   isOpen,
@@ -47,6 +49,7 @@ export default function CustomMeasurementsModal({
   const [isLoading, setIsLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('')
+  const [previewGuide, setPreviewGuide] = useState(null)
 
   // Target product ID
   const targetProductId = productId || product?.id || product?.product_id
@@ -701,11 +704,29 @@ export default function CustomMeasurementsModal({
                       {/* Left: Point details & Diagram */}
                       <div className="flex items-center gap-3 flex-1 min-w-0">
                         {imgUrl ? (
-                          <img
-                            src={imgUrl}
-                            alt={item.name}
-                            className="w-12 h-12 rounded-xl object-cover border border-neutral-200 shrink-0 bg-white"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const g = getMeasurementGuide(item.name || item.measurment_name)
+                              setPreviewGuide({
+                                title: item.name || item.measurment_name,
+                                image: imgUrl,
+                                instruction: g.instruction,
+                                tip: g.tip,
+                              })
+                            }}
+                            className="w-12 h-12 rounded-xl object-cover border border-neutral-200 shrink-0 bg-white relative group/itemimg cursor-pointer overflow-hidden shadow-2xs hover:ring-2 hover:ring-[var(--theme-primary)] transition-all flex items-center justify-center"
+                            title="Click to view large measurement diagram"
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={item.name}
+                              className="w-full h-full object-cover group-hover/itemimg:scale-110 transition-transform"
+                            />
+                            <div className="absolute inset-0 bg-black/30 opacity-0 group-hover/itemimg:opacity-100 transition-opacity flex items-center justify-center text-white">
+                              <Eye className="w-4 h-4" />
+                            </div>
+                          </button>
                         ) : (
                           <div className="w-12 h-12 rounded-xl bg-pink-100 text-[var(--theme-primary)] flex items-center justify-center shrink-0">
                             <Ruler className="w-5 h-5" />
@@ -837,6 +858,70 @@ export default function CustomMeasurementsModal({
           </div>
         </div>
       </div>
+
+      {/* Fullscreen Lightbox / Zoom Modal for Custom Measurements Modal */}
+      {previewGuide && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+          onClick={() => setPreviewGuide(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-white/20 animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 border-b border-neutral-100 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--theme-primary)] bg-pink-50 px-2 py-0.5 rounded-md">
+                  Visual Measurement Diagram
+                </span>
+                <h3 className="text-base sm:text-lg font-extrabold text-neutral-900 mt-0.5 capitalize">
+                  {previewGuide.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewGuide(null)}
+                className="p-2 hover:bg-neutral-100 rounded-full text-neutral-400 hover:text-neutral-900 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-6 bg-neutral-50/50 flex items-center justify-center min-h-[300px]">
+              {previewGuide.image ? (
+                <img
+                  src={previewGuide.image}
+                  alt={previewGuide.title}
+                  className="max-h-[380px] max-w-full object-contain rounded-2xl shadow-sm bg-white p-2 border border-neutral-200"
+                />
+              ) : (
+                <div className="text-center p-8 bg-white rounded-2xl border border-neutral-200 shadow-xs">
+                  <Ruler className="w-16 h-16 text-[var(--theme-primary)]/60 mx-auto mb-3" />
+                  <p className="text-sm font-bold text-neutral-800">{previewGuide.title}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-5 bg-white border-t border-neutral-100 space-y-2">
+              <p className="text-xs font-medium text-neutral-700 leading-relaxed">
+                {previewGuide.instruction}
+              </p>
+              {previewGuide.tip && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded-xl border border-amber-200/60 font-medium">
+                  <strong>💡 Atelier Tip:</strong> {previewGuide.tip}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setPreviewGuide(null)}
+                className="w-full mt-2 py-2.5 bg-[var(--theme-primary)] hover:opacity-90 text-white text-xs font-bold rounded-xl transition-opacity cursor-pointer"
+              >
+                Got It, Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

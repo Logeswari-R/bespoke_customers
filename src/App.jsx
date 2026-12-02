@@ -73,6 +73,8 @@ import {
   MessageSquare,
   Bell,
   X,
+  Sparkles,
+  Store,
 } from 'lucide-react'
 import { getUrlForViewState, parseUrlToViewState } from './utils/navigation'
 import {
@@ -80,6 +82,10 @@ import {
   prepareNavigation,
   handlePopStateNavigation,
   notifyContentReady,
+  saveLastClickedProduct,
+  clearSavedPage,
+  saveBrowseContext,
+  getLastBrowseContext,
 } from './utils/scrollRestoration'
 
 export default function App() {
@@ -396,7 +402,7 @@ export default function App() {
   }, [])
 
   // Central URL Router & View State Dispatcher
-  const navigateTo = (type, data = null, replace = false) => {
+  const navigateTo = (type, data = null, replace = false, preserveScroll = false) => {
     const targetUrl = getUrlForViewState(type, data)
     const currentUrl =
       typeof window !== 'undefined'
@@ -404,7 +410,7 @@ export default function App() {
         : '/'
 
     // Capture and cache scroll position of departure route, prepare target
-    prepareNavigation(currentUrl, targetUrl, replace)
+    prepareNavigation(currentUrl, targetUrl, replace, preserveScroll)
 
     if (typeof window !== 'undefined' && window.history) {
       if (replace) {
@@ -422,41 +428,42 @@ export default function App() {
       setActiveBottomTab('store')
     }
 
-    // New intentional navigation begins fresh at top
-    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+    if (!preserveScroll) {
+      // New intentional navigation begins fresh at top
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+    } else {
+      notifyContentReady(targetUrl)
+    }
   }
 
   // Listen to browser URL changes via popstate (Back/Forward navigation)
   useEffect(() => {
     const handlePopState = (e) => {
       const currentUrl = window.location.pathname + window.location.search
-      handlePopStateNavigation(currentUrl)
-
-      if (e.state?.type) {
-        setViewState({ type: e.state.type, data: e.state.data })
-        if (['profile', 'edit-profile', 'orders', 'order-tracking', 'order-vendor-chat', 'measurements', 'addresses', 'chats', 'settings', 'contact-us', 'terms', 'privacy', 'refund-policy', 'history', 'payments', 'invoices'].includes(e.state.type)) {
-          setActiveBottomTab('profile')
-        } else if (e.state.type === 'home') {
-          setActiveBottomTab('home')
-        } else if (e.state.type === 'shop' || e.state.type === 'shops') {
-          setActiveBottomTab('store')
-        }
-        return
+      let targetState = e.state
+      if (!targetState?.type) {
+        targetState = parseUrlToViewState(window.location.pathname, window.location.search)
       }
-      const parsed = parseUrlToViewState(window.location.pathname, window.location.search)
-      setViewState(parsed)
-      if (['profile', 'edit-profile', 'orders', 'order-tracking', 'order-vendor-chat', 'measurements', 'addresses', 'chats', 'settings', 'contact-us', 'terms', 'privacy', 'refund-policy', 'history', 'payments', 'invoices'].includes(parsed?.type)) {
+      setViewState(targetState)
+      if (['profile', 'edit-profile', 'orders', 'order-tracking', 'order-vendor-chat', 'measurements', 'addresses', 'chats', 'settings', 'contact-us', 'terms', 'privacy', 'refund-policy', 'history', 'payments', 'invoices'].includes(targetState?.type)) {
         setActiveBottomTab('profile')
-      } else if (parsed?.type === 'home') {
+      } else if (targetState?.type === 'home') {
         setActiveBottomTab('home')
-      } else if (parsed?.type === 'shop' || parsed?.type === 'shops') {
-          setActiveBottomTab('store')
+      } else if (targetState?.type === 'shop' || targetState?.type === 'shops') {
+        setActiveBottomTab('store')
       }
+
+      handlePopStateNavigation(currentUrl)
     }
 
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
+
+  // When viewState transitions, accelerate scroll restoration for the new view
+  useEffect(() => {
+    notifyContentReady()
+  }, [viewState.type, viewState.data?.id, viewState.data?.category_id, viewState.data?.shop_id])
 
   // Synchronize cart view state with drawer
   useEffect(() => {
@@ -480,6 +487,15 @@ export default function App() {
     } else {
       productNumber = productOrId
       productObj = { id: productNumber }
+    }
+
+    if (productNumber) {
+      saveLastClickedProduct(productNumber)
+      saveBrowseContext({
+        productId: productNumber,
+        type: viewState.type,
+        data: viewState.data,
+      })
     }
 
     navigateTo('product', {
@@ -552,6 +568,14 @@ export default function App() {
     navigateTo('shops', null)
   }
 
+  const handleNavDesignersClick = () => {
+    handleOpenAllDesigners()
+  }
+
+  const handleNavShopsClick = () => {
+    handleOpenAllShops()
+  }
+
   const handleSearch = (searchPayload) => {
     if (searchPayload.type === 'product') {
       handleOpenProduct(searchPayload.product)
@@ -569,6 +593,7 @@ export default function App() {
   }
 
   const handleBackToHome = () => {
+    clearSavedPage('home_explore')
     navigateTo('home', null)
     setActiveBottomTab('home')
   }
@@ -582,6 +607,16 @@ export default function App() {
     }
 
     // 2. Intelligent contextual fallback if landing directly on deep links with no prior history stack
+    if (viewState.type === 'product') {
+      const lastContext = getLastBrowseContext()
+      if (lastContext?.type && lastContext.type !== 'product') {
+        navigateTo(lastContext.type, lastContext.data, false, true)
+        return
+      }
+      navigateTo('home', null, false, true)
+      return
+    }
+
     if (viewState.type === 'order-vendor-chat') {
       const ordId =
         viewState.data?.saleOrderId ||
@@ -607,8 +642,9 @@ export default function App() {
     }
   }
 
-  const handleOpenCheckout = () => {
+  const handleOpenCheckout = (directItems = null) => {
     setIsCartOpen(false)
+    const items = Array.isArray(directItems) ? directItems : (directItems ? [directItems] : null)
     if (!currentUser) {
       openLoginPrompt({
         title: 'Sign In Required',
@@ -616,16 +652,19 @@ export default function App() {
         actionDescription: 'proceed to checkout',
         pendingAction: {
           type: 'CHECKOUT',
+          directItems: items,
           pageUrl: window.location.href,
         },
       })
       return
     }
-    navigateTo('checkout', null)
+    navigateTo('checkout', items ? { items, isDirectBuyNow: true } : null)
   }
 
-  const handleOrderSuccess = (orderData) => {
-    handleClearCart()
+  const handleOrderSuccess = (orderData, isDirectBuyNow = false) => {
+    if (!isDirectBuyNow) {
+      handleClearCart()
+    }
     navigateTo('order-confirmed', orderData)
   }
 
@@ -955,7 +994,8 @@ export default function App() {
       product_name: product.product_name || product.title || 'Bespoke Item',
       image: formattedImg,
       image_path: rawImg,
-      vendor: product.vendor || product.vendor_name || 'Bespoke Atelier',
+      vendor: product.shop_name || product.vendor?.shop_name || product.vendor_name || product.seller_name || product.vendor || '',
+      shop_name: product.shop_name || product.vendor?.shop_name || product.vendor_name || '',
       size: finalSize,
       addons: product.addons || [],
       is_customizable: isCustom ? 1 : 0,
@@ -1041,22 +1081,6 @@ export default function App() {
       return
     }
 
-    if (!currentUser) {
-      openLoginPrompt({
-        title: 'Sign In Required',
-        message: 'Please login to continue.',
-        actionDescription: 'proceed to Buy Now with this item',
-        pendingAction: {
-          type: 'BUY_NOW',
-          productId: product.product_id || product.id,
-          productName: product.product_name || product.title || 'Bespoke Item',
-          product,
-          pageUrl: window.location.href,
-        },
-      })
-      return
-    }
-
     const prodId = Number(product.product_id || product.id)
     const targetMatId =
       product.materialId ||
@@ -1064,23 +1088,57 @@ export default function App() {
       product.variant_id ||
       product.selectedMaterialId ||
       null
-    const targetSize = product.size || null
-    const exists = cartItems.some((i) => {
-      const sameProd = Number(i.product_id || i.product?.id || i.id) === prodId
-      if (!sameProd) return false
-      if (targetMatId) {
-        const itemMatId = i.material_id || i.materialId || null
-        if (itemMatId && String(itemMatId) !== String(targetMatId)) return false
-      }
-      if (targetSize && i.size) {
-        if (String(i.size).toLowerCase() !== String(targetSize).toLowerCase()) return false
-      }
-      return true
-    })
-    if (!exists) {
-      await handleAddToCart(product, 1, targetSize, null, false)
+    const targetSize = product.size || 'Standard'
+    const priceVal = Number(product.discount_price || product.price || product.actual_price || 0)
+    const originalPriceVal = Number(product.actual_price || product.original_price || priceVal)
+
+    const directItem = {
+      ...product,
+      id: prodId,
+      product_id: prodId,
+      productId: prodId,
+      price_id: product.price_id || product.default_price_id || null,
+      title: product.product_name || product.title || 'Bespoke Item',
+      product_name: product.product_name || product.title || 'Bespoke Item',
+      price: priceVal,
+      originalPrice: originalPriceVal,
+      image: product.image || product.img_path || product.main_image,
+      vendor: product.shop_name || product.vendor?.shop_name || product.vendor_name || product.seller_name || '',
+      vendor_name: product.shop_name || product.vendor?.shop_name || product.vendor_name || product.seller_name || '',
+      shop_name: product.shop_name || product.vendor?.shop_name || product.vendor_name || '',
+      size: targetSize,
+      material: product.material || product.material_name || null,
+      materialId: targetMatId,
+      material_id: targetMatId,
+      quantity: 1,
+      addons: product.addons || [],
+      alteration: false,
+      is_customizable: 0,
+      is_customisable: '0',
+      product_type: 1,
+      order_type: 'Ready Made',
+      measurements: [],
     }
-    handleOpenCheckout()
+
+    if (!currentUser) {
+      openLoginPrompt({
+        title: 'Sign In Required',
+        message: 'Please login to continue.',
+        actionDescription: 'proceed to Buy Now with this item',
+        pendingAction: {
+          type: 'BUY_NOW',
+          productId: prodId,
+          productName: directItem.title,
+          product: directItem,
+          directItem,
+          pageUrl: window.location.href,
+        },
+      })
+      return
+    }
+
+    // Straight to checkout, do NOT add to bag!
+    handleOpenCheckout([directItem])
   }
 
   const handleUpdateCartQuantity = async (cartItemId, newQty) => {
@@ -1351,23 +1409,21 @@ export default function App() {
         }
 
         case 'BUY_NOW': {
-          const productToAdd = action.product || {
+          const directItem = action.directItem || action.product || {
             id: action.productId,
             product_id: action.productId,
             title: action.productName,
             product_name: action.productName,
             price_id: action.priceId,
             size: action.size,
-            quantity: action.quantity,
+            quantity: action.quantity || 1,
             addons: action.addons,
             alteration: action.alteration,
             materialId: action.materialId,
             material: action.material,
           }
-          // 1. Add to cart with authenticated user
-          await handleAddToCart(productToAdd, action.quantity || 1, action.size || null, user)
-          // 2. Navigate straight to checkout page with item ready (do NOT redirect to cart page!)
-          navigateTo('checkout', null)
+          // Straight to checkout, do NOT add to bag!
+          navigateTo('checkout', { items: [directItem], isDirectBuyNow: true })
           break
         }
 
@@ -1378,7 +1434,11 @@ export default function App() {
         }
 
         case 'CHECKOUT': {
-          navigateTo('checkout', null)
+          if (action.directItems) {
+            navigateTo('checkout', { items: action.directItems, isDirectBuyNow: true })
+          } else {
+            navigateTo('checkout', null)
+          }
           break
         }
 
@@ -1424,7 +1484,11 @@ export default function App() {
 
         case 'ADD_REVIEW': {
           if (action.productId) {
-            navigateTo('product', {
+            if (productNumber) {
+      saveLastClickedProduct(productNumber)
+    }
+
+    navigateTo('product', {
               id: action.productId,
               autoOpenReview: true,
               initialReviewData: action.reviewData || null,
@@ -1586,6 +1650,8 @@ export default function App() {
         onOpenProfile={handleOpenProfile}
         onOpenHistory={handleOpenHistory}
         onOpenSupport={handleOpenChats}
+        onOpenDesigners={handleNavDesignersClick}
+        onOpenShops={handleNavShopsClick}
         onCheckout={handleOpenCheckout}
         unreadNotificationsCount={unreadNotificationsCount}
         isCartOpen={isCartOpen}
@@ -1612,10 +1678,11 @@ export default function App() {
           /* Dedicated Checkout & Payment Page */
           <CheckoutPage
             currentUser={currentUser}
-            cartItems={cartItems}
+            cartItems={viewState.data?.items || cartItems}
+            isDirectBuyNow={Boolean(viewState.data?.isDirectBuyNow)}
             onBack={handleBack}
-            onOrderSuccess={handleOrderSuccess}
-            onOpenAuth={handleOpenAuth}
+            onOrderSuccess={(orderData) => handleOrderSuccess(orderData, Boolean(viewState.data?.isDirectBuyNow))}
+            onOpenAuth={openAuthModal}
             onUpdateQuantity={handleUpdateCartQuantity}
             onRemoveItem={handleRemoveCartItem}
             onNavigate={(dest) => {
@@ -1630,6 +1697,7 @@ export default function App() {
           /* Order Confirmation Celebration */
           <OrderConfirmedPage
             orderData={viewState.data}
+            currentUser={currentUser}
             onContinueShopping={handleBackToHome}
             onTrackOrder={handleOpenOrderTracking}
           />
@@ -1810,6 +1878,8 @@ export default function App() {
             cartItems={cartItems}
             onOpenCart={() => setIsCartOpen(true)}
             onOpenHistory={handleOpenHistory}
+            onSelectShop={handleOpenShop}
+            onSelectDesigner={handleOpenDesigner}
           />
         ) : viewState.type === 'category' ? (
           /* Dedicated Category & Subcategories Page */
@@ -1947,23 +2017,7 @@ export default function App() {
               onOpenHistory={handleOpenHistory}
             />
 
-            {/* Section 3: Shops In Spotlight (Screenshot 1 & 2) */}
-            <SpotlightShopsSection
-              spotlights={homeData.spotlights}
-              variant={hasRecentlyViewed ? 'white' : 'bespoke'}
-              onSelectShop={handleOpenShop}
-              onViewAll={handleOpenAllShops}
-            />
-
-            {/* Section 4: Top Designers (Screenshot 2) */}
-            <TopDesignersSection
-              designers={homeData.designers}
-              variant={hasRecentlyViewed ? 'bespoke' : 'white'}
-              onSelectDesigner={handleOpenDesigner}
-              onViewAll={handleOpenAllDesigners}
-            />
-
-            {/* Section 5: Top Current Deals (Screenshot 2) */}
+            {/* Section 3: Top Current Deals */}
             <CurrentDealsSection
               deals={homeData.currentDeals}
               variant={hasRecentlyViewed ? 'white' : 'bespoke'}
@@ -1981,7 +2035,7 @@ export default function App() {
               onViewAll={handleOpenAllDeals}
             />
 
-            {/* Section 6: SUPER SAVER DEALS (Screenshot 3) */}
+            {/* Section 4: SUPER SAVER DEALS */}
             <SuperSaverDealsSection
               deals={homeData.superSaverDeals}
               variant={hasRecentlyViewed ? 'bespoke' : 'white'}
@@ -1999,7 +2053,27 @@ export default function App() {
               onViewAll={handleOpenSuperSaverDeals}
             />
 
-            {/* Section 7: Explore More Products (Screenshot 4) */}
+            {/* Section 5: Shops In Spotlight - In the End */}
+            <div id="home-shops-section">
+              <SpotlightShopsSection
+                spotlights={homeData.spotlights}
+                variant={hasRecentlyViewed ? 'white' : 'bespoke'}
+                onSelectShop={handleOpenShop}
+                onViewAll={handleOpenAllShops}
+              />
+            </div>
+
+            {/* Section 6: Top Designers - In the End */}
+            <div id="home-designers-section">
+              <TopDesignersSection
+                designers={homeData.designers}
+                variant={hasRecentlyViewed ? 'bespoke' : 'white'}
+                onSelectDesigner={handleOpenDesigner}
+                onViewAll={handleOpenAllDesigners}
+              />
+            </div>
+
+            {/* Section 7: Explore More Products */}
             <ExploreProductsSection
               products={homeData.products}
               wishlistIds={wishlistIds}
@@ -2112,7 +2186,7 @@ export default function App() {
                         onClick={() => handleOpenShop(s)}
                         className="hover:text-white transition-colors cursor-pointer text-left"
                       >
-                        {s.title || s.shop_name}
+                        {s.shop_name || s.title}
                       </button>
                     </li>
                   ))}

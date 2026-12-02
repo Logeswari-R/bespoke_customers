@@ -180,7 +180,7 @@ export default function SpotlightShopsSection({
               {/* Boutique Background Image */}
               <img
                 src={shop.background_image}
-                alt={shop.title || shop.shop_name}
+                alt={shop.shop_name || shop.title}
                 className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-108"
                 onError={(e) => {
                   e.target.src =
@@ -208,7 +208,7 @@ export default function SpotlightShopsSection({
                   ₹{shop.price}
                 </span>
                 <span className="text-xs text-white/95 font-semibold line-clamp-1 mb-3.5 drop-shadow-sm">
-                  {shop.title || shop.shop_name}
+                  {shop.shop_name || shop.title}
                 </span>
 
                 {/* White Logo Pill at bottom */}
@@ -216,7 +216,7 @@ export default function SpotlightShopsSection({
                   {shop.brand_logo ? (
                     <img
                       src={shop.brand_logo}
-                      alt={shop.title}
+                      alt={shop.shop_name || shop.title}
                       className="h-6 sm:h-7 max-w-[140px] object-contain"
                       onError={(e) => {
                         e.target.style.display = 'none'
@@ -224,7 +224,7 @@ export default function SpotlightShopsSection({
                     />
                   ) : (
                     <span className="font-semibold text-neutral-900 text-xs tracking-wide flex items-center gap-1.5">
-                      <span>{shop.title}</span>
+                      <span>{shop.shop_name || shop.title}</span>
                       <ArrowRight className="w-3.5 h-3.5 text-[#D6007A] group-hover:translate-x-1 transition-transform" />
                     </span>
                   )}

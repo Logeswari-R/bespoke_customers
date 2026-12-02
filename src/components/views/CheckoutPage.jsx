@@ -27,6 +27,8 @@ import {
   getPromoCodes,
   applyPromoCodeApi,
   getDeliveryCharge,
+  getGstRateSlabs,
+  matchGstRateSlab,
   placeOrderApi,
   verifyPaymentApi,
   paymentFailedApi,
@@ -66,6 +68,7 @@ const loadRazorpayScript = () => {
 export default function CheckoutPage({
   currentUser,
   cartItems = [],
+  isDirectBuyNow = false,
   onBack,
   onOrderSuccess,
   onOpenAuth,
@@ -73,6 +76,14 @@ export default function CheckoutPage({
   onRemoveItem,
   onNavigate,
 }) {
+  const [localItems, setLocalItems] = useState(cartItems)
+
+  useEffect(() => {
+    setLocalItems(cartItems)
+  }, [cartItems])
+
+  const activeItems = localItems
+
   // --------------------------------------------------------------------------
   // Address State
   // --------------------------------------------------------------------------
@@ -104,10 +115,10 @@ export default function CheckoutPage({
 
   // Synchronize selection set when cart items update
   useEffect(() => {
-    if (cartItems.length > 0) {
+    if (activeItems.length > 0) {
       setSelectedItemIds((prev) => {
         const next = new Set()
-        cartItems.forEach((item) => {
+        activeItems.forEach((item) => {
           const id = String(item.cart_item_id || item.id)
           // Preserve selection if already set, or select if newly loaded
           if (prev.has(id) || prev.size === 0) {
@@ -119,7 +130,7 @@ export default function CheckoutPage({
     } else {
       setSelectedItemIds(new Set())
     }
-  }, [cartItems])
+  }, [activeItems])
 
   // --------------------------------------------------------------------------
   // Confirmation Dialog & Modals State
@@ -140,10 +151,11 @@ export default function CheckoutPage({
   const [isPromoModalOpen, setIsPromoModalOpen] = useState(false)
 
   // --------------------------------------------------------------------------
-  // Payment State & DB Delivery Charge
+  // Payment State, DB Delivery Charge & GST Rate Slabs
   // --------------------------------------------------------------------------
   const [paymentMode] = useState('ONLINE') // Strictly ONLINE (COD removed per requirement)
   const [dbDeliveryCharge, setDbDeliveryCharge] = useState(150)
+  const [gstRateSlabs, setGstRateSlabs] = useState([])
   const [isPlacingOrder, setIsPlacingOrder] = useState(false)
   const [orderError, setOrderError] = useState('')
 
@@ -161,7 +173,7 @@ export default function CheckoutPage({
   })
 
   // --------------------------------------------------------------------------
-  // Load Addresses, Promo Codes & Delivery Charge on Mount
+  // Load Addresses, Promo Codes, Delivery Charge & GST Rate Slabs on Mount
   // --------------------------------------------------------------------------
   useEffect(() => {
     let ignore = false
@@ -171,6 +183,13 @@ export default function CheckoutPage({
     getDeliveryCharge().then((amount) => {
       if (!ignore && typeof amount === 'number') {
         setDbDeliveryCharge(amount)
+      }
+    })
+
+    // Load active GST rate slabs from Node backend
+    getGstRateSlabs().then((slabs) => {
+      if (!ignore && Array.isArray(slabs) && slabs.length > 0) {
+        setGstRateSlabs(slabs)
       }
     })
 
@@ -227,10 +246,10 @@ export default function CheckoutPage({
   // --------------------------------------------------------------------------
   const isAllSelected = useMemo(() => {
     return (
-      cartItems.length > 0 &&
-      cartItems.every((item) => selectedItemIds.has(String(item.cart_item_id || item.id)))
+      activeItems.length > 0 &&
+      activeItems.every((item) => selectedItemIds.has(String(item.cart_item_id || item.id)))
     )
-  }, [cartItems, selectedItemIds])
+  }, [activeItems, selectedItemIds])
 
   const toggleItemSelection = (id) => {
     setSelectedItemIds((prev) => {
@@ -249,14 +268,14 @@ export default function CheckoutPage({
     if (isAllSelected) {
       setSelectedItemIds(new Set())
     } else {
-      setSelectedItemIds(new Set(cartItems.map((item) => String(item.cart_item_id || item.id))))
+      setSelectedItemIds(new Set(activeItems.map((item) => String(item.cart_item_id || item.id))))
     }
   }
 
   // Filter selected cart items
   const selectedItems = useMemo(() => {
-    return cartItems.filter((item) => selectedItemIds.has(String(item.cart_item_id || item.id)))
-  }, [cartItems, selectedItemIds])
+    return activeItems.filter((item) => selectedItemIds.has(String(item.cart_item_id || item.id)))
+  }, [activeItems, selectedItemIds])
 
   // Currently selected address object
   const currentAddress = useMemo(() => {
@@ -279,34 +298,74 @@ export default function CheckoutPage({
     }, 0)
   }, [selectedItems])
 
+  const resolveItemGst = (item) => {
+    const unitPrice = Number(item.price || item.offer_price) || 0
+    const catName = String(item.category_name || (typeof item.category === 'string' ? item.category : item.category?.name) || '').toLowerCase()
+    const subcatName = String(item.subcategory_name || (typeof item.sub_category === 'string' ? item.sub_category : item.sub_category?.name) || '').toLowerCase()
+    const prodName = String(item.product_name || item.name || '').toLowerCase()
+
+    // Check if item is clothing vs non-clothing
+    const isCloth = item.is_clothing !== undefined
+      ? Boolean(item.is_clothing)
+      : !(
+          String(item.category_type) === '0' ||
+          String(item.subcategory_type) === '0' ||
+          catName.includes('cup') ||
+          catName.includes('bottle') ||
+          catName.includes('non-clothing') ||
+          subcatName.includes('cup') ||
+          subcatName.includes('bottle') ||
+          prodName.includes('cup') ||
+          prodName.includes('bottle') ||
+          prodName.includes('mug')
+        )
+
+    let slab = null
+    let pct = 0
+
+    if (isCloth) {
+      // Clothing: add GST based on gst-rate-slab table values (do NOT take from subcategories)
+      slab = matchGstRateSlab(gstRateSlabs, unitPrice)
+      pct = Number(slab?.gst_percentage) || 0
+    } else {
+      // Non-clothing: take from subcategories table
+      pct = Number(item.subcat_gst_percent ?? item.gst_percentage ?? 18)
+    }
+
+    const itemTotal = unitPrice * (item.quantity || 1)
+    const amount = item.price_breakdown?.customer_gst_amount
+      ? Number(item.price_breakdown.customer_gst_amount) * (item.quantity || 1)
+      : Math.round(((itemTotal * pct) / 100) * 100) / 100
+    return {
+      slab,
+      gst_percentage: pct,
+      gst_amount: amount,
+      gst_name: slab?.slab_name || (pct > 0 ? `GST ${pct}%` : 'GST 0%'),
+      cgst_percentage: Number(slab?.cgst_percentage || pct / 2) || 0,
+      sgst_percentage: Number(slab?.sgst_percentage || pct / 2) || 0,
+      igst_percentage: Number(slab?.igst_percentage || pct) || 0,
+    }
+  }
+
   const selectedGst = useMemo(() => {
     const sum = selectedItems.reduce((acc, item) => {
-      const rawPct = item.gst_percentage !== undefined && item.gst_percentage !== null ? Number(item.gst_percentage) : null
-      const gstPct = rawPct !== null && rawPct > 0 ? rawPct : 18
-      if (item.total_gst !== undefined && item.total_gst !== null && Number(item.total_gst) > 0) {
-        return acc + Number(item.total_gst)
-      }
-      if (gstPct > 0) {
-        const itemTotal = (Number(item.price) || 0) * (item.quantity || 1)
-        return acc + Math.round(((itemTotal * gstPct) / 100) * 100) / 100
-      }
-      return acc
+      const { gst_amount } = resolveItemGst(item)
+      return acc + gst_amount
     }, 0)
     return Math.round(sum * 100) / 100
-  }, [selectedItems])
+  }, [selectedItems, gstRateSlabs])
 
   const gstSummaryLabel = useMemo(() => {
     const names = []
     selectedItems.forEach((item) => {
-      const rawPct = item.gst_percentage !== undefined && item.gst_percentage !== null ? Number(item.gst_percentage) : null
-      const pct = rawPct !== null && rawPct > 0 ? rawPct : 18
-      const name = item.gst_name || (pct > 0 ? `GST ${pct}%` : 'GST 18%')
-      if (name && !names.includes(name)) {
-        names.push(name)
+      const { gst_percentage } = resolveItemGst(item)
+      if (gst_percentage > 0) {
+        const label = `${gst_percentage}%`
+        if (!names.includes(label)) names.push(label)
       }
     })
-    return names.length > 0 ? names.join(', ') : 'GST 18%'
-  }, [selectedItems])
+    return names.length > 0 ? names.join(', ') : ''
+  }, [selectedItems, gstRateSlabs])
 
   const productDiscount = Math.max(0, selectedOriginalSubtotal - selectedSubtotal)
 
@@ -329,7 +388,7 @@ export default function CheckoutPage({
 
   const grandTotal = Math.max(
     0,
-    Math.round((selectedSubtotal - couponDiscount + selectedGst + deliveryFee) * 100) / 100
+    Math.round(selectedSubtotal - couponDiscount + deliveryFee)
   )
   const totalSavings = productDiscount + couponDiscount
 
@@ -451,7 +510,11 @@ export default function CheckoutPage({
     setIsRemovingItem(true)
 
     try {
-      if (onRemoveItem) {
+      if (isDirectBuyNow) {
+        setLocalItems((prev) =>
+          prev.filter((i) => String(i.cart_item_id || i.id) !== String(itemId))
+        )
+      } else if (onRemoveItem) {
         await onRemoveItem(itemId)
       }
       setSelectedItemIds((prev) => {
@@ -459,7 +522,7 @@ export default function CheckoutPage({
         next.delete(String(itemId))
         return next
       })
-      setToastMessage(`Removed "${itemToRemove.title || itemToRemove.product_name}" from bag.`)
+      setToastMessage(`Removed "${itemToRemove.title || itemToRemove.product_name}" from ${isDirectBuyNow ? 'checkout' : 'bag'}.`)
       setItemToRemove(null)
     } catch (err) {
       console.error('Failed to remove item:', err)
@@ -479,7 +542,13 @@ export default function CheckoutPage({
       return
     }
 
-    if (onUpdateQuantity) {
+    if (isDirectBuyNow) {
+      setLocalItems((prev) =>
+        prev.map((i) =>
+          String(i.cart_item_id || i.id) === String(itemId) ? { ...i, quantity: newQty } : i
+        )
+      )
+    } else if (onUpdateQuantity) {
       await onUpdateQuantity(itemId, newQty)
     }
   }
@@ -599,13 +668,27 @@ export default function CheckoutPage({
           res.id ||
           Date.now()
 
+        const authoritativeTotal =
+          Number(res.order?.payable_price) > 0
+            ? Number(res.order?.payable_price)
+            : Number(grandTotal) > 0
+            ? Number(grandTotal)
+            : Number(res.total_amount) || 0
+
         const confirmedOrderData = {
           orderId,
-          totalAmount: res.order?.payable_price || grandTotal,
+          saleOrderId: res.sale_order_id || res.saleOrderId || res.order?.sale_order_id || null,
+          totalAmount: authoritativeTotal,
+          grandTotal: authoritativeTotal,
           address: currentAddress,
           items: selectedItems,
           paymentMode,
         }
+
+        try {
+          sessionStorage.setItem('bespoke_last_confirmed_order', JSON.stringify(confirmedOrderData))
+          localStorage.setItem('bespoke_last_confirmed_order', JSON.stringify(confirmedOrderData))
+        } catch (e) {}
 
         // Handle Razorpay Online Gateway
         if (paymentMode === 'ONLINE' && res.razorpay_order_id) {
@@ -672,15 +755,22 @@ export default function CheckoutPage({
                     console.warn('Could not store order payment in local storage:', e)
                   }
 
+                  const finalPaidOrder = {
+                    ...confirmedOrderData,
+                    totalAmount: authoritativeTotal,
+                    paymentMode: 'ONLINE',
+                    paymentId: response.razorpay_payment_id,
+                    razorpayOrderId: response.razorpay_order_id,
+                  }
+                  try {
+                    sessionStorage.setItem('bespoke_last_confirmed_order', JSON.stringify(finalPaidOrder))
+                    localStorage.setItem('bespoke_last_confirmed_order', JSON.stringify(finalPaidOrder))
+                  } catch (e) {}
+
                   // Only when signature verification succeeds from backend: trigger confirmed celebration!
                   setOrderSuccessState({
                     isOpen: true,
-                    orderData: {
-                      ...confirmedOrderData,
-                      paymentMode: 'ONLINE',
-                      paymentId: response.razorpay_payment_id,
-                      razorpayOrderId: response.razorpay_order_id,
-                    },
+                    orderData: finalPaidOrder,
                   })
                 } else {
                   setOrderError(
@@ -754,7 +844,11 @@ export default function CheckoutPage({
     if (orderSuccessState.orderData && onOrderSuccess) {
       const data = orderSuccessState.orderData
       setOrderSuccessState({ isOpen: false, orderData: null })
-      onOrderSuccess(data)
+      try {
+        sessionStorage.setItem('bespoke_last_confirmed_order', JSON.stringify(data))
+        localStorage.setItem('bespoke_last_confirmed_order', JSON.stringify(data))
+      } catch (e) {}
+      onOrderSuccess(data, isDirectBuyNow)
     }
   }
 
@@ -795,19 +889,22 @@ export default function CheckoutPage({
   }
 
   // --------------------------------------------------------------------------
-  // Empty Cart View
+  // Empty Cart / Direct Checkout View
   // --------------------------------------------------------------------------
-  if (cartItems.length === 0) {
+  if (activeItems.length === 0) {
     return (
       <div className="min-h-[75vh] bg-[#FAF9F8] flex items-center justify-center p-4">
         <div className="bg-white p-8 sm:p-10 rounded-3xl border border-neutral-100 shadow-xl max-w-md w-full text-center">
           <div className="w-16 h-16 bg-pink-50 rounded-2xl flex items-center justify-center text-[var(--theme-primary)] mx-auto mb-4">
             <ShoppingBag className="w-8 h-8" />
           </div>
-          <h2 className="text-xl font-bold text-neutral-900">Your Shopping Bag is Empty</h2>
+          <h2 className="text-xl font-bold text-neutral-900">
+            {isDirectBuyNow ? 'No Items in Checkout' : 'Your Shopping Bag is Empty'}
+          </h2>
           <p className="text-xs text-neutral-500 mt-2 mb-6 leading-relaxed">
-            Explore our curated collections of bespoke couture, ready-to-wear ateliers, and luxury
-            accessories to begin your order.
+            {isDirectBuyNow
+              ? 'Please return to collections to select your bespoke piece.'
+              : 'Explore our curated collections of bespoke couture, ready-to-wear ateliers, and luxury accessories to begin your order.'}
           </p>
           <button
             type="button"
@@ -847,12 +944,12 @@ export default function CheckoutPage({
 
             {/* Luxury 3-Step Breadcrumb Progress Bar */}
             <div className="flex items-center gap-2 sm:gap-3 self-center sm:self-auto bg-white px-4 py-2 rounded-2xl border border-neutral-200/70 shadow-xs">
-              {/* Step 1: Bag */}
+              {/* Step 1: Bag / Buy Now */}
               <div className="flex items-center gap-1.5 text-emerald-600 font-bold text-xs">
                 <div className="w-5 h-5 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700">
                   <Check className="w-3 h-3 stroke-[3]" />
                 </div>
-                <span>Bag</span>
+                <span>{isDirectBuyNow ? 'Buy Now' : 'Bag'}</span>
               </div>
 
               <span className="w-4 h-px bg-neutral-300" />
@@ -1062,11 +1159,11 @@ export default function CheckoutPage({
                   className="w-4 h-4 accent-[var(--theme-primary)] rounded cursor-pointer"
                 />
                 <span className="text-xs font-bold text-neutral-800">
-                  Select All Items ({selectedItems.length}/{cartItems.length} selected)
+                  Select All Items ({selectedItems.length}/{activeItems.length} selected)
                 </span>
               </label>
 
-              {selectedItems.length > 0 && selectedItems.length < cartItems.length && (
+              {selectedItems.length > 0 && selectedItems.length < activeItems.length && (
                 <button
                   type="button"
                   onClick={toggleSelectAll}
@@ -1076,7 +1173,7 @@ export default function CheckoutPage({
                 </button>
               )}
 
-              {selectedItems.length === cartItems.length && (
+              {selectedItems.length === activeItems.length && (
                 <button
                   type="button"
                   onClick={() => setSelectedItemIds(new Set())}
@@ -1089,13 +1186,14 @@ export default function CheckoutPage({
 
             {/* 4. INDIVIDUAL PRODUCT CARDS */}
             <div className="space-y-4">
-              {cartItems.map((item) => {
+              {activeItems.map((item) => {
                 const itemId = item.cart_item_id || item.id
                 const isSelected = selectedItemIds.has(String(itemId))
                 const unitPrice = Number(item.price) || 0
                 const unitActualPrice = Number(item.actual_price) || Math.round(unitPrice * 1.25)
                 const itemTotalPrice = unitPrice * (item.quantity || 1)
                 const itemTotalActual = unitActualPrice * (item.quantity || 1)
+                const itemGstInfo = resolveItemGst(item)
                 const discountPercent =
                   unitActualPrice > unitPrice
                     ? Math.round(((unitActualPrice - unitPrice) / unitActualPrice) * 100)
@@ -1169,7 +1267,7 @@ export default function CheckoutPage({
                             </h4>
 
                             <p className="text-[11px] text-neutral-500 mt-0.5">
-                              {item.vendor || item.designer || 'Bespoke Atelier'}
+                              {item.shop_name || item.vendor || item.vendor_name || item.designer || ''}
                             </p>
                           </div>
                         </div>
@@ -1187,11 +1285,6 @@ export default function CheckoutPage({
                           {item.material && (
                             <span className="bg-neutral-100 px-2.5 py-0.5 rounded-lg font-medium text-[11px]">
                               Fabric: <strong className="text-neutral-800">{item.material}</strong>
-                            </span>
-                          )}
-                          {Number(item.gst_percentage || 0) > 0 && (
-                            <span className="bg-pink-50 text-[var(--theme-primary)] border border-pink-200/80 px-2 py-0.5 rounded-lg font-semibold text-[11px]">
-                              {item.gst_name || `GST ${item.gst_percentage}%`}
                             </span>
                           )}
                         </div>
@@ -1222,11 +1315,6 @@ export default function CheckoutPage({
                                 ₹{itemTotalActual}
                               </span>
                             ) : null}
-                            {Number(item.gst_percentage || 0) > 0 && (
-                              <span className="text-[10px] text-neutral-500 font-medium">
-                                + ₹{Math.round(((itemTotalPrice * Number(item.gst_percentage)) / 100) * 100) / 100} GST ({item.gst_percentage}%)
-                              </span>
-                            )}
                           </div>
 
                           {/* Stepper */}
@@ -1329,16 +1417,6 @@ export default function CheckoutPage({
                   </div>
                 )}
 
-                <div className="flex justify-between text-neutral-700">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-medium">GST</span>
-                    {gstSummaryLabel && (
-                      <span className="text-[10px] text-neutral-500 font-normal">({gstSummaryLabel})</span>
-                    )}
-                  </div>
-                  <span className="font-bold text-neutral-900">+ ₹{selectedGst}</span>
-                </div>
-
                 <div className="flex justify-between">
                   <span>Delivery Charges</span>
                   {deliveryFee === 0 ? (
@@ -1372,7 +1450,7 @@ export default function CheckoutPage({
                 <div>
                   <span className="text-[14px] font-semibold text-[#24212A]">Total Amount</span>
                   <p className="text-[11px] text-[#77717C] font-normal">
-                    {selectedGst > 0 ? `Includes ₹${selectedGst} GST & delivery` : 'Inclusive of all taxes & artisanal duties'}
+                    Inclusive of all taxes &amp; delivery
                   </p>
                 </div>
                 <span className="text-[22px] font-bold text-[#C00078] tabular-nums">

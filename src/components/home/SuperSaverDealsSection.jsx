@@ -195,33 +195,39 @@ export default function SuperSaverDealsSection({
             const formattedPrice = String(rawPrice).startsWith('₹') ? rawPrice : `₹${rawPrice}`
             const productName = deal.product_name || product.product_name || (deal.title && deal.title.toLowerCase() !== (deal.name || '').toLowerCase() ? deal.title : null) || 'Festive Designer Wear'
             const brandName =
-              deal.vendor_name ||
+              deal.shop_name ||
               deal.vendor?.shop_name ||
+              product.shop_name ||
               product.vendor?.shop_name ||
+              deal.vendor_name ||
               product.vendor_name ||
+              deal.seller_name ||
+              product.seller_name ||
               deal.name ||
               deal.title ||
-              'Bespoke Atelier'
+              ''
 
             const discountPercent = (() => {
-              if (deal.discount_percentage && Number(deal.discount_percentage) > 0) {
-                return Number(deal.discount_percentage)
-              }
-              if (product.discount_percentage && Number(product.discount_percentage) > 0) {
-                return Number(product.discount_percentage)
-              }
               const p = parseFloat(rawPrice)
               const op = parseFloat(deal.original_price || product.original_price || deal.actual_price)
               if (op > p && p > 0) {
                 return Math.round(((op - p) / op) * 100)
               }
-              const fallbackPcts = [50, 45, 60, 40, 55, 35]
-              return fallbackPcts[Number(deal.id || 0) % fallbackPcts.length] || 50
+              if (deal.discount_percentage && Number(deal.discount_percentage) > 0 && op > p) {
+                return Number(deal.discount_percentage)
+              }
+              if (product.discount_percentage && Number(product.discount_percentage) > 0 && op > p) {
+                return Number(product.discount_percentage)
+              }
+              return 0
             })()
 
+            const targetProdId = deal.product_id || deal.product?.id || deal.id
             return (
               <div
                 key={deal.id}
+                id={`product-${targetProdId}`}
+                data-product-id={targetProdId}
                 onClick={() => onSelectDeal && onSelectDeal(deal)}
                 className={`group overflow-hidden cursor-pointer flex flex-col justify-between shrink-0 w-[185px] sm:w-[205px] md:w-[220px] transition-all duration-300 ${
                   isBespoke

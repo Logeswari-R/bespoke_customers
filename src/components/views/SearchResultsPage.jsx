@@ -22,6 +22,13 @@ import {
 } from 'lucide-react'
 import { isProductCustomizable, getSearchProductsApi, isProductActive } from '../../services/api'
 import {
+  getSavedPage,
+  saveCurrentPage,
+  clearSavedPage,
+  saveLastClickedProduct,
+  notifyContentReady,
+} from '../../utils/scrollRestoration'
+import {
   matchProductQuery,
   scoreProductQuery,
   getProductFabrics,
@@ -44,7 +51,8 @@ export default function SearchResultsPage({
   const [searchTerm, setSearchTerm] = useState(query)
   const [activeQuery, setActiveQuery] = useState(query)
   const [sortBy, setSortBy] = useState('recommended')
-  const [currentPage, setCurrentPage] = useState(1)
+  const searchKey = `search_${query || 'all'}`
+  const [currentPage, setCurrentPage] = useState(() => getSavedPage(searchKey, 1))
   const itemsPerPage = 24
 
   // Filter States
@@ -137,6 +145,7 @@ export default function SearchResultsPage({
       }
     } finally {
       setIsLoading(false)
+      notifyContentReady()
     }
   }, [
     activeQuery,
@@ -220,11 +229,13 @@ export default function SearchResultsPage({
   // Reset page when any filter changes
   const handleFilterChange = (setter, val) => {
     setCurrentPage(1)
+    clearSavedPage(searchKey)
     setter(val)
   }
 
   const toggleArrayItem = (list, setList, item) => {
     setCurrentPage(1)
+    clearSavedPage(searchKey)
     if (list.includes(item)) {
       setList(list.filter((x) => x !== item))
     } else {
@@ -245,6 +256,7 @@ export default function SearchResultsPage({
     setPriceRange({ min: '', max: '' })
     setMinRating('')
     setCurrentPage(1)
+    clearSavedPage(searchKey)
   }
 
   // Active filter chips calculation
@@ -325,6 +337,7 @@ export default function SearchResultsPage({
 
   const handlePageChange = (newPage) => {
     setCurrentPage(newPage)
+    saveCurrentPage(searchKey, newPage)
     if (topRef.current) {
       topRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
     } else {
@@ -1044,7 +1057,12 @@ export default function SearchResultsPage({
                     return (
                       <div
                         key={p.unique_id || `search-prod-${p.id}-${p.variant_id || p.material_id || 0}`}
-                        onClick={() => onSelectProduct && onSelectProduct(p)}
+                        id={`product-${p.id}`}
+                        data-product-id={p.id}
+                        onClick={() => {
+                          saveLastClickedProduct(p.id)
+                          if (onSelectProduct) onSelectProduct(p)
+                        }}
                         className="group bg-white rounded-2xl border border-[#F0E5EC] overflow-hidden hover:shadow-xl transition-all duration-300 flex flex-col cursor-pointer relative"
                       >
                         {/* Image Container with Badges & Wishlist */}
@@ -1156,8 +1174,8 @@ export default function SearchResultsPage({
                           <div>
                             {/* Brand / Designer & Rating */}
                             <div className="flex items-center justify-between text-xs text-[#77717C] mb-1">
-                              <span className="font-medium truncate max-w-[140px]" title={p.shop_name || p.vendor?.shop_name || p.vendor_name || p.brand || 'Bespoke Atelier'}>
-                                {p.shop_name || p.vendor?.shop_name || p.vendor_name || p.brand || 'Bespoke Atelier'}
+                              <span className="font-medium truncate max-w-[140px]" title={p.shop_name || p.vendor?.shop_name || p.vendor_name || p.seller_name || p.brand || (p.vendor_id ? `Shop #${p.vendor_id}` : '')}>
+                                {p.shop_name || p.vendor?.shop_name || p.vendor_name || p.seller_name || p.brand || (p.vendor_id ? `Shop #${p.vendor_id}` : '')}
                               </span>
                               <span className="flex items-center gap-0.5 text-neutral-800 font-semibold text-[11px]">
                                 <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
